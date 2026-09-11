@@ -1,0 +1,59 @@
+# Deployed worker name. Must match the `service` value of the AI_SERVICE
+# binding in both consuming apps' wrangler.toml files.
+name = "ai-api"
+main = "src/index.ts"
+compatibility_date = "2026-06-08"
+compatibility_flags = ["nodejs_compat"]
+
+[dev]
+port = 9005
+inspector_port = 9231
+
+[observability]
+enabled = true
+
+# Reconciliation sweep. Inert until deployed; deployment is a gated release action.
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+ENVIRONMENT = "local"
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:8788,http://localhost:8789,http://127.0.0.1:5173,http://127.0.0.1:8788,http://127.0.0.1:8789"
+
+[[durable_objects.bindings]]
+name = "EXECUTION_LEDGER"
+class_name = "ExecutionLedger"
+
+[[durable_objects.bindings]]
+name = "BUDGET_LEDGER"
+class_name = "BudgetLedger"
+
+[[durable_objects.bindings]]
+name = "RATE_LIMITER"
+class_name = "RateLimiter"
+
+[[services]]
+binding = "EMBEDDING_SERVICE"
+service = "embedding-api"
+entrypoint = "EmbeddingService"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ExecutionLedger", "BudgetLedger"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RateLimiter"]
+
+[[queues.producers]]
+binding = "USAGE_QUEUE"
+queue = "ai-usage-queue"
+
+[[queues.consumers]]
+queue = "ai-usage-queue"
+max_batch_size = 10
+max_retries = 5
+dead_letter_queue = "ai-usage-dlq"
+
+# Secrets (never committed; local values go in .dev.vars, never real credentials):
+#   AI_API_KEY         - shared key for direct HTTP ingress (RPC callers do not use it)
+#   OPENROUTER_API_KEY - provider credential, worker-owned after cutover

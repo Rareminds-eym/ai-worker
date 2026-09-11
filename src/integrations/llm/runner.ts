@@ -1,0 +1,96 @@
+import { WorkerError } from "../../gateway/errors.js";
+import type { ChatMessage, Meter, ModelPolicy, ModelTransport, ModelUsage } from "./client.js";
+
+export interface AttemptOutcome {
+  text: string;
+  usage: ModelUsage | null;
+  model: string;
+}
+
+/**
+ * Explicit model fallback: try models in policy order, advancing on
+ * retryable/transport/invalid-output failures. Auth, budget and validation
+ * failures stop immediately — never billed twice for a decided outcome.
+ */
+function advanceable(err: unknown): boolean {
+  return (
+    err instanceof WorkerError &&
+    (err.code === "DEPENDENCY_UNAVAILABLE" ||
+      err.code === "DOWNSTREAM_TIMEOUT" ||
+      err.code === "INVALID_MODEL_OUTPUT")
+  );
+}
+
+export async function chatWithFallback(
+  transport: ModelTransport,
+  policy: ModelPolicy,
+  messages: ChatMessage[],
+  meter: Meter,
+): Promise<AttemptOutcome> {
+  let last: unknown = new WorkerError("DEPENDENCY_UNAVAILABLE", "No models configured");
+  for (const model of policy.models) {
+    const start = Date.now();
+    try {
+      const res = await transport.complete(model, messages, policy);
+      meter.record({
+        kind: "model",
+        label: "chat",
+        inputTokens: res.usage?.inputTokens ?? null,
+        outputTokens: res.usage?.outputTokens ?? null,
+        latencyMs: Date.now() - start,
+        model,
+      });
+      return { text: res.text, usage: res.usage, model };
+    } catch (err) {
+      meter.record({
+        kind: "model",
+        label: "chat-failed",
+        inputTokens: null,
+        outputTokens: null,
+        latencyMs: Date.now() - start,
+        model,
+      });
+      last = err;
+      if (!advanceable(err)) throw err;
+    }
+  }
+  throw last;
+}
+
+export async function* streamWithFallback(
+  transport: ModelTransport,
+  policy: ModelPolicy,
+  messages: ChatMessage[],
+  meter: Meter,
+): AsyncIterable<{ text?: string; done?: boolean; usage?: ModelUsage | null; model?: string }> {
+  let last: unknown = new WorkerError("DEPENDENCY_UNAVAILABLE", "No models configured");
+  for (const model of policy.models) {
+    const start = Date.now();
+    try {
+      for await (const chunk of transport.stream(model, messages, policy)) {
+        yield { ...chunk, model };
+      }
+      meter.record({
+        kind: "model",
+        label: "stream",
+        inputTokens: null,
+        outputTokens: null,
+        latencyMs: Date.now() - start,
+        model,
+      });
+      return;
+    } catch (err) {
+      meter.record({
+        kind: "model",
+        label: "stream-failed",
+        inputTokens: null,
+        outputTokens: null,
+        latencyMs: Date.now() - start,
+        model,
+      });
+      last = err;
+      if (!advanceable(err)) throw err;
+    }
+  }
+  throw last;
+}
