@@ -61,6 +61,31 @@ describe("model fallback runner", () => {
     }
     expect(seen.join("")).toBe("ab");
   });
+
+  it("records the attempt even when the consumer breaks early on done", async () => {
+    const transport = fakeTransport([{ text: "a" }, { done: true }]);
+    const m = meter();
+    for await (const c of streamWithFallback(transport, policy, messages, m)) {
+      if (c.done) break;
+    }
+    expect(m.calls).toHaveLength(1);
+  });
+
+  it("accumulates provider-reported usage across chunks", async () => {
+    const transport = {
+      complete: async () => ({ text: "", usage: null }),
+      stream: async function* () {
+        yield { text: "a", usage: { inputTokens: 10, outputTokens: 2 } };
+        yield { text: "b", usage: { inputTokens: 0, outputTokens: 3 } };
+        yield { done: true };
+      },
+    };
+    const m = meter();
+    for await (const _ of streamWithFallback(transport, policy, messages, m)) {
+      // drain fully
+    }
+    expect(m.calls).toMatchObject([{ inputTokens: 10, outputTokens: 5 }]);
+  });
 });
 
 describe("prompt composition", () => {
@@ -70,5 +95,21 @@ describe("prompt composition", () => {
     expect(built[0]?.content).toContain(INCLUSIVE_AI_STANDARD_V1);
     expect(built[1]).toEqual({ role: "user", content: "hello" });
     expect(JSON.stringify(built)).not.toMatch(/sk-or|Bearer|SECRET/i);
+  });
+
+  it("uses Pages-assembled context verbatim when provided, bare prompt otherwise", () => {
+    const withContext = buildCareerChatMessages("hi", {
+      system: "Pages system",
+      history: [{ role: "assistant", content: "prior" }],
+    });
+    expect(withContext).toEqual([
+      { role: "system", content: expect.stringContaining("Pages system") },
+      { role: "assistant", content: "prior" },
+      { role: "user", content: "hi" },
+    ]);
+    // Inclusive Standard still composed on the cutover path.
+    expect(withContext[0]?.content).toContain(INCLUSIVE_AI_STANDARD_V1);
+    const bare = buildCareerChatMessages("hi", {});
+    expect(bare[1]).toEqual({ role: "user", content: "hi" });
   });
 });

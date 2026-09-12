@@ -55,4 +55,31 @@ describe("career chat streaming", () => {
     expect(POLICY["careerTalentStrategist.chat"]?.budgetCapTokens).toBe(4000);
     expect(POLICY["careerTalentStrategist.chat"]?.featureKey).toBe("career_ai");
   });
+
+  it("sends Pages-assembled context to the model when provided", async () => {
+    let seen: unknown;
+    const transport = {
+      complete: async () => ({ text: "", usage: null }),
+      stream: async function* (_model: string, messages: unknown) {
+        seen = messages;
+        yield { text: "ok", usage: null };
+        yield { done: true };
+      },
+    };
+    const events = [];
+    for await (const e of runChatTurn(transport, policy, { record: () => undefined }, {
+      ...input,
+      system: "Pages system",
+      history: [{ role: "assistant", content: "prior" }],
+      message: "hi",
+    })) {
+      events.push(e);
+    }
+    expect(seen).toEqual([
+      { role: "system", content: expect.stringContaining("Pages system") },
+      { role: "assistant", content: "prior" },
+      { role: "user", content: "hi" },
+    ]);
+    expect(events[events.length - 1]).toMatchObject({ type: "completed" });
+  });
 });

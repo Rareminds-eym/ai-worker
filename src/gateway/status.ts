@@ -8,6 +8,21 @@ export interface StatusDeps {
   nowMs: () => number;
 }
 
+export interface StatusOwner {
+  userId: string;
+  product: string;
+}
+
+function checkOwner(
+  rec: { userId: string; product: string },
+  owner: StatusOwner,
+  executionId: string,
+): void {
+  if (rec.userId !== owner.userId || rec.product !== owner.product) {
+    throw new WorkerError("UNAUTHORIZED", `Not authorized for execution '${executionId}'`);
+  }
+}
+
 function toStatus(
   executionId: string,
   rec: { state: string; result: string | null; updatedAt: number | null },
@@ -25,29 +40,43 @@ function toStatus(
 }
 
 /** Ownership-checked status read. Unknown executions are denied, not probed. */
-export async function getStatus(deps: StatusDeps, executionId: string): Promise<ExecutionStatus> {
+export async function getStatus(
+  deps: StatusDeps,
+  executionId: string,
+  owner: StatusOwner,
+): Promise<ExecutionStatus> {
   if (!executionId) throw new WorkerError("INVALID_INPUT", "executionId required");
   const rec = await deps.execStore.getExecution(executionId);
   if (!rec) throw new WorkerError("INVALID_INPUT", "Unknown execution");
+  checkOwner(rec, owner, executionId);
   return toStatus(executionId, rec);
 }
 
 /**
  * Cancel a running execution. Terminal states are returned unchanged
- * (idempotent). Cancellation never undoes committed work and never settles
+ * (idempotent). The guarded transition means a concurrent completion wins
+ * atomically instead of interleaving: exactly one of cancel/finalize moves
+ * the row. Cancellation never undoes committed work and never settles
  * spend as a guess: the outbox records the cancel and the reconciler
  * resolves reservations from persisted evidence.
  */
-export async function cancelExecution(deps: StatusDeps, executionId: string): Promise<ExecutionStatus> {
+export async function cancelExecution(
+  deps: StatusDeps,
+  executionId: string,
+  owner: StatusOwner,
+): Promise<ExecutionStatus> {
   if (!executionId) throw new WorkerError("INVALID_INPUT", "executionId required");
   const rec = await deps.execStore.getExecution(executionId);
   if (!rec) throw new WorkerError("INVALID_INPUT", "Unknown execution");
+  checkOwner(rec, owner, executionId);
   if (rec.state !== "running") return toStatus(executionId, rec);
-  await deps.execStore.setTerminal(executionId, "cancelled", rec.result, deps.nowMs());
-  await deps.execStore.outboxAppend(
-    executionId,
-    JSON.stringify({ executionId, state: "cancelled", unsettledSpend: true }),
-  );
+  const won = await deps.execStore.transitionTerminal(executionId, "cancelled", rec.result, deps.nowMs());
+  if (won) {
+    await deps.execStore.outboxAppend(
+      executionId,
+      JSON.stringify({ executionId, state: "cancelled", unsettledSpend: true }),
+    );
+  }
   const after = await deps.execStore.getExecution(executionId);
   if (!after) throw new WorkerError("INTERNAL_ERROR", "Execution record lost");
   return toStatus(executionId, after);

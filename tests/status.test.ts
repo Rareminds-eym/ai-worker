@@ -8,27 +8,67 @@ const deps = (stores: ReturnType<typeof fakeStores>) => ({
   nowMs: () => 7,
 });
 
+const OWNER = { userId: "u-1", product: "skillpassport" };
+const STRANGER = { userId: "u-9", product: "skillpassport" };
+
 describe("execution status", () => {
-  it("reads running executions and denies unknown ones", async () => {
+  it("reads owned running executions and denies unknown ones", async () => {
     const stores = fakeStores();
-    await stores.exec.createExecution("e-1", 1);
-    const status = await getStatus(deps(stores), "e-1");
+    await stores.exec.createExecution("e-1", 1, { ...OWNER, action: "careerTalentStrategist.chat" });
+    const status = await getStatus(deps(stores), "e-1", OWNER);
     expect(status).toMatchObject({ executionId: "e-1", state: "running" });
-    await expect(getStatus(deps(stores), "missing")).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(getStatus(deps(stores), "missing", OWNER)).rejects.toMatchObject({ code: "INVALID_INPUT" });
     await expect(getStatus(deps(stores), "")).rejects.toBeInstanceOf(WorkerError);
+  });
+
+  it("denies cross-owner reads without probing existence", async () => {
+    const stores = fakeStores();
+    await stores.exec.createExecution("e-1", 1, { ...OWNER, action: "careerTalentStrategist.chat" });
+    await expect(getStatus(deps(stores), "e-1", STRANGER)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(getStatus(deps(stores), "e-1", { userId: "u-1", product: "lte" })).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
   });
 });
 
 describe("cancel execution", () => {
-  it("cancels running executions and leaves terminal ones untouched", async () => {
+  it("cancels owned running executions and leaves terminal ones untouched", async () => {
     const stores = fakeStores();
-    await stores.exec.createExecution("e-run", 1);
-    const cancelled = await cancelExecution(deps(stores), "e-run");
+    await stores.exec.createExecution("e-run", 1, { ...OWNER, action: "careerTalentStrategist.chat" });
+    const cancelled = await cancelExecution(deps(stores), "e-run", OWNER);
     expect(cancelled.state).toBe("cancelled");
-    const again = await cancelExecution(deps(stores), "e-run");
+    const again = await cancelExecution(deps(stores), "e-run", OWNER);
     expect(again.state).toBe("cancelled");
-    await expect(cancelExecution(deps(stores), "missing")).rejects.toMatchObject({
+    await expect(cancelExecution(deps(stores), "missing", OWNER)).rejects.toMatchObject({
       code: "INVALID_INPUT",
     });
+  });
+
+  it("denies cross-owner cancellation", async () => {
+    const stores = fakeStores();
+    await stores.exec.createExecution("e-run", 1, { ...OWNER, action: "careerTalentStrategist.chat" });
+    await expect(cancelExecution(deps(stores), "e-run", STRANGER)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    // Still running: the denied cancel changed nothing.
+    const status = await getStatus(deps(stores), "e-run", OWNER);
+    expect(status.state).toBe("running");
+  });
+
+  it("lets cancellation win over a late completion", async () => {
+    const { finalizeExecution } = await import("../src/gateway/finalizeExecution.js");
+    const stores = fakeStores();
+    await stores.exec.createExecution("e-race", 1, { ...OWNER, action: "careerTalentStrategist.chat" });
+    await stores.budget.reserve("e-race", 100, 100);
+    await cancelExecution(deps(stores), "e-race", OWNER);
+    await finalizeExecution(
+      { execStore: stores.exec, budgetStore: stores.budget, nowMs: () => 3 },
+      "e-race",
+      { state: "completed", usage: { inputTokens: 5, outputTokens: 5, attempts: 1 }, requestId: "r", traceId: "t" },
+    );
+    const status = await getStatus(deps(stores), "e-race", OWNER);
+    expect(status.state).toBe("cancelled");
+    // Exactly one outbox row (the cancel); the late completion appended none.
+    expect(await stores.exec.listUndelivered(100)).toHaveLength(1);
   });
 });

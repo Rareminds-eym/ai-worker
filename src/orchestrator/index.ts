@@ -5,6 +5,7 @@ import { repairJson } from "../integrations/llm/jsonRepair.js";
 import type { ModelPolicy } from "../integrations/llm/client.js";
 import { PlanSchema } from "./planSchema.js";
 import type { Plan } from "./planSchema.js";
+import { resolveAgentId } from "./planValidator.js";
 import { V1_ELIGIBLE, buildRouterPrompt } from "./prompts/v1.js";
 import type { RouterCatalogueEntry } from "./prompts/v1.js";
 
@@ -37,7 +38,9 @@ export async function planTurn(
   if (plan.kind === "delegate") {
     const allowed = new Set(eligible.map((e) => e.agentId));
     for (const task of plan.tasks) {
-      if (!allowed.has(task.agentId)) {
+      // Tolerates the prompt's own `id@version` display form (resolved
+      // against pinned manifest versions); invented agents still throw.
+      if (!allowed.has(resolveAgentId(task.agentId))) {
         throw new WorkerError("INVALID_INPUT", `Planner selected unlisted agent '${task.agentId}'`);
       }
     }

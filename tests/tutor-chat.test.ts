@@ -221,13 +221,29 @@ describe("tutor-chat dispatch", () => {
     // Dormant features deny before idempotency is checked, so this path is
     // proven with the same temporary enablement as the streaming test.
     const { educatorManifest } = await import("../src/agents/senior-educator/manifest.js");
+    const { hashRequestIdentity } = await import("../src/gateway/admission.js");
     const prev = educatorManifest.features["tutor-chat"].enabled;
     educatorManifest.features["tutor-chat"].enabled = true;
     try {
       const assertion = await signAssertion(secret, claims);
       const stores = fakeStores();
       await stores.exec.createExecution("exec-old", 1_700_000_000_000);
-      await stores.exec.putIdempotentOp("op-dup", "exec-old", "admitted");
+      const dupInput = {
+        conversationId: CONV,
+        message: "What is mitosis?",
+        history: [],
+        course,
+        userRole: "learner",
+      };
+      await stores.exec.putIdempotentOp("op-dup", "exec-old", "admitted", {
+        actor: "u-3",
+        action: "seniorEducator.tutor-chat",
+        payloadHash: await hashRequestIdentity({
+          actor: { product: "skillpassport", actorId: "u-3" },
+          action: "seniorEducator.tutor-chat",
+          input: dupInput,
+        }),
+      });
       let spent = 0;
       const counting = {
         complete: async () => {

@@ -81,14 +81,71 @@ describe("admission", () => {
     expect(second.executionId).toBe(first.executionId);
   });
 
-  it("denies dormant features pre-spend even with valid contracts", async () => {
-    const assertion = await signAssertion(SECRET, { ...BASE_CLAIMS, action: "careerTalentStrategist.keywords" });
+  it("admits the enabled role-overview feature with a valid contract", async () => {
+    const assertion = await signAssertion(SECRET, { ...BASE_CLAIMS, action: "careerTalentStrategist.role-overview" });
+    const fallback = {
+      responsibilities: ["Manage care"],
+      demandDescription: "Steady demand.",
+      demandLevel: "High",
+      demandPercentage: 75,
+      careerProgression: [{ title: "Nurse", yearsExperience: "0-2 yrs" }],
+      learningRoadmap: [{ month: "Month 1-2", title: "Basics", description: "Learn", tasks: ["Study"] }],
+      recommendedCourses: [{ title: "C", description: "d", duration: "4 weeks", level: "Beginner", skills: ["s"] }],
+      freeResources: [{ title: "R", description: "d", type: "Documentation", url: "https://x" }],
+      actionItems: [{ title: "Apply", description: "Send applications" }],
+      suggestedProjects: [{ title: "P", description: "d", difficulty: "Beginner", skills: ["s"], estimatedTime: "1 week" }],
+    };
+    const admission = await admitCareerChat(
+      deps(fakeStores()),
+      body(assertion, { feature: "role-overview", input: { roleName: "Nurse", clusterTitle: "Care", fallback } }),
+    );
+    expect(admission.duplicate).toBe(false);
+    expect(admission.budgetCapTokens).toBe(8000);
+  });
+
+  it("rejects reused operation ids with changed requests", async () => {
+    const assertion = await signAssertion(SECRET, BASE_CLAIMS);
+    const stores = fakeStores();
+    const d = deps(stores);
+    const first = await admitCareerChat(d, body(assertion));
+    expect(first.duplicate).toBe(false);
+    // Same operation, different message: conflict, never the old execution.
     await expect(
       admitCareerChat(
-        deps(fakeStores()),
-        body(assertion, { feature: "keywords", input: { field: "Nursing" } }),
+        deps(stores),
+        body(assertion, {
+          input: { conversationId: "123e4567-e89b-12d3-a456-426614174000", message: "different" },
+        }),
       ),
-    ).rejects.toMatchObject({ code: "FEATURE_ACCESS_DENIED" });
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    // Same operation, different actor: conflict (no cross-user collisions).
+    const otherAssertion = await signAssertion(SECRET, { ...BASE_CLAIMS, userId: "u-other" });
+    await expect(
+      admitCareerChat(
+        deps(stores),
+        body(otherAssertion, { actor: { actorId: "u-other", product: "skillpassport" } }),
+      ),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    // Identical retry still deduplicates.
+    const retry = await admitCareerChat(deps(stores), body(assertion));
+    expect(retry.duplicate).toBe(true);
+    expect(retry.executionId).toBe(first.executionId);
+  });
+
+  it("binds executions to their owner and enforces the issuer allowlist", async () => {
+    const assertion = await signAssertion(SECRET, BASE_CLAIMS);
+    const stores = fakeStores();
+    const admission = await admitCareerChat(deps(stores), body(assertion));
+    const rec = await stores.exec.getExecution(admission.executionId);
+    expect(rec).toMatchObject({
+      userId: "u-9",
+      product: "skillpassport",
+      action: "careerTalentStrategist.chat",
+    });
+    const badIssuer = await signAssertion(SECRET, { ...BASE_CLAIMS, issuer: "mallory" });
+    await expect(admitCareerChat(deps(fakeStores()), body(badIssuer))).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
   });
 
   it("finalizes settlement, terminal state and outbox exactly once per call", async () => {
@@ -108,6 +165,23 @@ describe("admission", () => {
     );
     const rec = await stores.exec.getExecution(execId);
     expect(rec?.state).toBe("completed");
+  });
+
+  it("ignores repeat finalization without a second outbox row", async () => {
+    const stores = fakeStores();
+    const execId = "exec-repeat";
+    await stores.exec.createExecution(execId, 1);
+    await stores.budget.reserve(execId, 100, 100);
+    const deps = { execStore: stores.exec, budgetStore: stores.budget, nowMs: () => 2 };
+    const outcome = {
+      state: "completed" as const,
+      usage: { inputTokens: 10, outputTokens: 5, attempts: 1 },
+      requestId: "r-r",
+      traceId: "t-r",
+    };
+    expect(await finalizeExecution(deps, execId, outcome)).toBe(true);
+    expect(await finalizeExecution(deps, execId, outcome)).toBe(false);
+    expect(await stores.exec.listUndelivered(100)).toHaveLength(1);
   });
 
   it("rate-limits a single caller after the policy allowance", async () => {

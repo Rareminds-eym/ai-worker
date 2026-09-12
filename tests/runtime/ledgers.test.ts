@@ -22,7 +22,43 @@ describe("ledger atomicity under concurrency", () => {
     );
     expect(results.filter(Boolean)).toHaveLength(1);
     const settled = await stub.settle("exec-cap", 40);
-    expect(settled).toEqual({ spent: 40, remaining: 60 });
+    expect(settled).toEqual({ spent: 40, remaining: 60, overBudget: false });
+  });
+
+  it("records overspend honestly instead of clamping it", async () => {
+    const stub = env.BUDGET_LEDGER.get(env.BUDGET_LEDGER.idFromName("race-over"));
+    await stub.reserve("exec-over", 100, 100);
+    const settled = await stub.settle("exec-over", 130);
+    expect(settled).toEqual({ spent: 130, remaining: 0, overBudget: true });
+  });
+
+  it("grants the terminal transition exactly once (cancel wins over late completion)", async () => {
+    const stub = env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("race-terminal"));
+    await stub.createExecution("e-term", 1, { userId: "u-1", product: "skillpassport", action: "a" });
+    expect(await stub.transitionTerminal("e-term", "cancelled", "cancelled", 2)).toBe(true);
+    // Late completion moves zero rows: the cancelled state is never overwritten.
+    expect(await stub.transitionTerminal("e-term", "completed", "completed", 3)).toBe(false);
+    const rec = await stub.getExecution("e-term");
+    expect(rec).toMatchObject({ state: "cancelled", userId: "u-1", product: "skillpassport", action: "a" });
+  });
+
+  it("round-trips execution owners and idempotency identity", async () => {
+    const stub = env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("race-identity"));
+    await stub.createExecution("e-own", 1, { userId: "u-7", product: "lte", action: "seniorEducator.grade-submission" });
+    const rec = await stub.getExecution("e-own");
+    expect(rec).toMatchObject({ userId: "u-7", product: "lte", action: "seniorEducator.grade-submission" });
+    await stub.putIdempotentOp("op-idem", "e-own", "admitted", {
+      actor: "u-7",
+      action: "seniorEducator.grade-submission",
+      payloadHash: "abc123",
+    });
+    const row = await stub.getIdempotentOp("op-idem");
+    expect(row).toMatchObject({
+      execution_id: "e-own",
+      actor: "u-7",
+      action: "seniorEducator.grade-submission",
+      payload_hash: "abc123",
+    });
   });
 
   it("enforces the sliding-window rate cap under parallel hits", async () => {

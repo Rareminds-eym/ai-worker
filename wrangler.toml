@@ -32,6 +32,18 @@ class_name = "BudgetLedger"
 name = "RATE_LIMITER"
 class_name = "RateLimiter"
 
+# Durable AI jobs (Batch D). Declared but unscheduled until features enable:
+# no caller schedules work until its manifest entry flips at activation.
+[[workflows]]
+name = "analysis-workflow"
+binding = "ANALYSIS_WORKFLOW"
+class_name = "AnalysisWorkflow"
+
+[[workflows]]
+name = "artifact-evaluation-workflow"
+binding = "ARTIFACT_WORKFLOW"
+class_name = "ArtifactEvaluationWorkflow"
+
 [[services]]
 binding = "EMBEDDING_SERVICE"
 service = "embedding-api"

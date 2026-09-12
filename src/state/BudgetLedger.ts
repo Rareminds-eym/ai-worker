@@ -40,14 +40,17 @@ export class BudgetLedger extends DurableObject<Env> {
   }
 
   /** Settle actual spend; releases the unused reservation. */
-  async settle(executionId: string, actual: number): Promise<{ spent: number; remaining: number } | null> {
+  async settle(executionId: string, actual: number): Promise<{ spent: number; remaining: number; overBudget: boolean } | null> {
     const sql = await this.storage();
     sql.exec("UPDATE budgets SET spent = ?, reserved = 0 WHERE execution_id = ?", actual, executionId);
     const row = sql
       .exec<{ cap: number; spent: number }>("SELECT cap, spent FROM budgets WHERE execution_id = ?", executionId)
       .toArray()[0];
     if (!row) return null;
-    return { spent: row.spent, remaining: Math.max(0, row.cap - row.spent) };
+    // Post-hoc accounting never rewrites history: overspend is recorded as
+    // spent with zero remaining plus an explicit over-budget flag for
+    // dashboards/alerts, never clamped to the cap.
+    return { spent: row.spent, remaining: Math.max(0, row.cap - row.spent), overBudget: row.spent > row.cap };
   }
 
   async get(executionId: string): Promise<{ cap: number; reserved: number; spent: number } | null> {

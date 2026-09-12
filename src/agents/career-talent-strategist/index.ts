@@ -8,6 +8,9 @@ export interface ChatTurnInput {
   message: string;
   requestId: string;
   executionId: string;
+  /** Pages-assembled context (protocol 0.24.0, optional). Absent → bare prompt. */
+  system?: string;
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
 }
 
 /**
@@ -26,7 +29,7 @@ export async function* runChatTurn(
     for await (const chunk of streamWithFallback(
       transport,
       policy,
-      buildCareerChatMessages(input.message),
+      buildCareerChatMessages(input.message, { system: input.system, history: input.history }),
       meter,
     )) {
       if (chunk.text) {

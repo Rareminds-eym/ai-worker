@@ -1,12 +1,15 @@
 import { parseCareerRequest } from "@rareminds-eym/ai-protocol";
 import type { CareerRequest, EducatorRequest } from "@rareminds-eym/ai-protocol";
 import { parseEducatorRequest } from "@rareminds-eym/ai-protocol";
+import { OrchestratorRequestSchema } from "@rareminds-eym/ai-protocol";
 import {
   CAREER_AGENT_ID,
   getFeaturePolicy as getCareerFeaturePolicy,
 } from "../agents/career-talent-strategist/manifest.js";
 import { getFeaturePolicy as getEducatorFeaturePolicy } from "../agents/senior-educator/manifest.js";
+import { ORCHESTRATOR_AGENT_ID, ORCHESTRATOR_AGENT_VERSION, ORCHESTRATOR_ASSIST_ACTION, isFrontDoorEnabled } from "../orchestrator/manifest.js";
 import { resolveAction } from "../coordinator/actionRegistry.js";
+import { frontDoorFeatureKey } from "../config/features.js";
 import { POLICY } from "../config/policy.js";
 import { WorkerError } from "./errors.js";
 import { verifyAssertion } from "../security/executionAuth.js";
@@ -40,7 +43,65 @@ interface ParsedAction {
   feature: string;
 }
 
-function parseBody(method: "careerTalentStrategist" | "seniorEducator", body: unknown): ParsedAction {
+/** Deterministic JSON with sorted keys: same logical request, same string. */
+export function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`);
+  return `{${entries.join(",")}}`;
+}
+
+/**
+ * Identity hash binding an idempotency record to the request it
+ * deduplicates. Volatile envelope fields (requestId, assertion bytes) are
+ * excluded so legitimate retries match; actor identity, action and input
+ * are included so a changed request under a reused operation id is a
+ * conflict, never a wrong duplicate. The actor is narrowed to its stable
+ * identity fields: schema-applied default arrays are identical for equal
+ * callers but would couple the hash to envelope defaults.
+ */
+export async function hashRequestIdentity(identity: {
+  actor: { product: string; actorId: string };
+  action: string;
+  input: unknown;
+}): Promise<string> {
+  const bytes = new TextEncoder().encode(
+    stableStringify({
+      actor: { actorId: identity.actor.actorId, product: identity.actor.product },
+      action: identity.action,
+      input: identity.input ?? null,
+    }),
+  );
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function checkIdentityMatch(
+  stored: { actor: string; action: string; payloadHash: string },
+  actorId: string,
+  action: string,
+  payloadHash: string,
+  operationId: string,
+): void {
+  if (stored.actor !== actorId || stored.action !== action || stored.payloadHash !== payloadHash) {
+    throw new WorkerError(
+      "IDEMPOTENCY_CONFLICT",
+      `Operation '${operationId}' was already admitted with a different request`,
+    );
+  }
+}
+
+/** Issuer allowlist: only first-party apps mint, and issuer always equals product. */
+function checkIssuer(claims: AssertionClaims): void {
+  if (claims.issuer !== claims.product || (claims.issuer !== "skillpassport" && claims.issuer !== "lte")) {
+    throw new WorkerError("UNAUTHORIZED", "Assertion issuer is not authorized for this product");
+  }
+}
+
+function parseBody(method: "careerTalentStrategist" | "seniorEducator", body: unknown): ParsedAction & { input: unknown } {
   try {
     const request: CareerRequest | EducatorRequest =
       method === "careerTalentStrategist" ? parseCareerRequest(body) : parseEducatorRequest(body);
@@ -50,6 +111,7 @@ function parseBody(method: "careerTalentStrategist" | "seniorEducator", body: un
       operationId: request.operationId,
       executionAssertion: request.executionAssertion,
       feature: request.feature,
+      input: (request as { input: unknown }).input,
     };
   } catch (err) {
     if (err instanceof WorkerError) throw err;
@@ -80,6 +142,7 @@ async function admitAction(
   if (claims.product !== request.actor.product || claims.userId !== request.actor.actorId) {
     throw new WorkerError("UNAUTHORIZED", "Assertion identity does not match request");
   }
+  checkIssuer(claims);
   const route = resolveAction(request.actor.product, method, request.feature);
   const policy = POLICY[`${method}.${request.feature}`];
   if (!policy) throw new WorkerError("INTERNAL_ERROR", `Missing policy for feature '${request.feature}'`);
@@ -101,8 +164,14 @@ async function admitAction(
     route.agentId === CAREER_AGENT_ID
       ? getCareerFeaturePolicy(request.feature)
       : getEducatorFeaturePolicy(request.feature);
+  const payloadHash = await hashRequestIdentity({
+    actor: request.actor,
+    action: expectedAction,
+    input: request.input,
+  });
   const prior = await deps.execStore.getIdempotentOp(request.operationId);
   if (prior) {
+    checkIdentityMatch(prior, request.actor.actorId, expectedAction, payloadHash, request.operationId);
     return {
       executionId: prior.executionId,
       requestId: request.requestId,
@@ -115,11 +184,20 @@ async function admitAction(
   }
 
   const executionId = deps.newExecutionId();
-  await deps.execStore.createExecution(executionId, now);
-  const recorded = await deps.execStore.putIdempotentOp(request.operationId, executionId, "admitted");
+  await deps.execStore.createExecution(executionId, now, {
+    userId: claims.userId,
+    product: claims.product,
+    action: expectedAction,
+  });
+  const recorded = await deps.execStore.putIdempotentOp(request.operationId, executionId, "admitted", {
+    actor: request.actor.actorId,
+    action: expectedAction,
+    payloadHash,
+  });
   if (!recorded) {
     const race = await deps.execStore.getIdempotentOp(request.operationId);
     if (!race) throw new WorkerError("INTERNAL_ERROR", "Idempotency record lost");
+    checkIdentityMatch(race, request.actor.actorId, expectedAction, payloadHash, request.operationId);
     return {
       executionId: race.executionId,
       requestId: request.requestId,
@@ -151,4 +229,113 @@ export async function admitCareerChat(deps: AdmissionDeps, body: unknown): Promi
 
 export async function admitEducator(deps: AdmissionDeps, body: unknown): Promise<Admission> {
   return admitAction(deps, "seniorEducator", body);
+}
+
+/**
+ * Front-door admission, same blueprint step order as feature admission:
+ * parse -> verify scoped `orchestration.assist` assertion -> product
+ * mapping -> entitlement -> rate -> door switch -> idempotency -> budget.
+ * The door switch denies while dormant, before any model token is spent.
+ */
+export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Promise<Admission> {
+  const parsed = OrchestratorRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new WorkerError("INVALID_INPUT", "Invalid orchestrator request");
+  }
+  const request = parsed.data;
+  const claims = await verifyAssertion(deps.assertSecret, request.executionAssertion, {
+    audience: "ai-api",
+    nowMs: deps.nowMs(),
+  });
+  if (claims.action !== ORCHESTRATOR_ASSIST_ACTION) {
+    throw new WorkerError("UNAUTHORIZED", "Assertion action does not match request");
+  }
+  if (claims.product !== request.actor.product || claims.userId !== request.actor.actorId) {
+    throw new WorkerError("UNAUTHORIZED", "Assertion identity does not match request");
+  }
+  checkIssuer(claims);
+  const featureKey = frontDoorFeatureKey(request.actor.product);
+  if (!featureKey) {
+    throw new WorkerError("INVALID_INPUT", `Unknown product '${request.actor.product}'`);
+  }
+  const policy = POLICY["orchestrator.assist"];
+  if (!policy) throw new WorkerError("INTERNAL_ERROR", "Missing policy for orchestrator.assist");
+  if (!claims.entitlements.includes(featureKey)) {
+    throw new WorkerError("FEATURE_ACCESS_DENIED", `Missing entitlement '${featureKey}'`);
+  }
+  const now = deps.nowMs();
+  const admitted = await deps.rateStore.checkAndHit(
+    `user:${claims.userId}:orchestrator.assist`,
+    policy.rateLimitPerMin,
+    60000,
+    now,
+  );
+  if (!admitted) {
+    throw new WorkerError("RATE_LIMIT_EXCEEDED", "Too many requests");
+  }
+  if (!isFrontDoorEnabled()) {
+    throw new WorkerError("FEATURE_ACCESS_DENIED", "The orchestrator front door is not enabled");
+  }
+  const route = {
+    agentId: ORCHESTRATOR_AGENT_ID,
+    agentVersion: ORCHESTRATOR_AGENT_VERSION,
+    feature: "assist",
+    stream: true,
+  };
+  const prior = await deps.execStore.getIdempotentOp(request.operationId);
+  const payloadHash = await hashRequestIdentity({
+    actor: request.actor,
+    action: ORCHESTRATOR_ASSIST_ACTION,
+    input: request.input,
+  });
+  if (prior) {
+    checkIdentityMatch(prior, request.actor.actorId, ORCHESTRATOR_ASSIST_ACTION, payloadHash, request.operationId);
+    return {
+      executionId: prior.executionId,
+      requestId: request.requestId,
+      operationId: request.operationId,
+      claims,
+      route,
+      budgetCapTokens: policy.budgetCapTokens,
+      duplicate: true,
+    };
+  }
+  const executionId = deps.newExecutionId();
+  await deps.execStore.createExecution(executionId, now, {
+    userId: claims.userId,
+    product: claims.product,
+    action: ORCHESTRATOR_ASSIST_ACTION,
+  });
+  const recorded = await deps.execStore.putIdempotentOp(request.operationId, executionId, "admitted", {
+    actor: request.actor.actorId,
+    action: ORCHESTRATOR_ASSIST_ACTION,
+    payloadHash,
+  });
+  if (!recorded) {
+    const race = await deps.execStore.getIdempotentOp(request.operationId);
+    if (!race) throw new WorkerError("INTERNAL_ERROR", "Idempotency record lost");
+    checkIdentityMatch(race, request.actor.actorId, ORCHESTRATOR_ASSIST_ACTION, payloadHash, request.operationId);
+    return {
+      executionId: race.executionId,
+      requestId: request.requestId,
+      operationId: request.operationId,
+      claims,
+      route,
+      budgetCapTokens: policy.budgetCapTokens,
+      duplicate: true,
+    };
+  }
+  const reserved = await deps.budgetStore.reserve(executionId, policy.budgetCapTokens, policy.budgetCapTokens);
+  if (!reserved) {
+    throw new WorkerError("BUDGET_EXCEEDED", "Request budget cannot be reserved");
+  }
+  return {
+    executionId,
+    requestId: request.requestId,
+    operationId: request.operationId,
+    claims,
+    route,
+    budgetCapTokens: policy.budgetCapTokens,
+    duplicate: false,
+  };
 }

@@ -94,15 +94,18 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /**
  * Adaptive results for an attempt-linked session, mapped to the analyzer's
  * camelCase shape. Null when unlinked, malformed, or resultless —
- * fail-closed, never another session (source parity).
+ * fail-closed, never another session (source parity). The attempt id
+ * travels with the call so Pages can verify the session linkage
+ * server-side against the owned attempt.
  */
 async function loadAdaptive(
   deps: Pick<AnalysisWorkflowDeps, "creds" | "fetchFn" | "getAdaptiveFn">,
+  attemptId: string,
   sessionId: string | null,
 ): Promise<Record<string, unknown> | null> {
   if (!sessionId || !UUID_RE.test(sessionId)) return null;
   const getAdaptiveFn = deps.getAdaptiveFn ?? getAdaptive;
-  const fetched = await getAdaptiveFn(deps.creds, { sessionId }, deps.fetchFn);
+  const fetched = await getAdaptiveFn(deps.creds, { attemptId, sessionId }, deps.fetchFn);
   if (!fetched.results) return null;
   const r = fetched.results as unknown as Record<string, unknown>;
   return {
@@ -159,7 +162,7 @@ export async function runAnalysisWorkflow(
   const sections = sectionIds.length > 0 ? toScoringSections(await getSectionsFn(deps.creds, { ids: sectionIds }, deps.fetchFn)) : [];
 
   // Step 2b: adaptive results for the attempt-linked session (both grades).
-  const adaptiveData = await loadAdaptive(deps, attempt.adaptive_aptitude_session_id);
+  const adaptiveData = await loadAdaptive(deps, input.attemptId, attempt.adaptive_aptitude_session_id);
 
   if (input.gradeLevel === "middle") {
     // Step 3: deterministic scoring (pure domain).
@@ -186,7 +189,8 @@ export async function runAnalysisWorkflow(
       {
         attemptId: input.attemptId,
         operationId: input.operationId,
-        report: output as unknown as Record<string, unknown>,
+        report: output,
+        expectedUpdatedAt: typeof attempt.updated_at === "string" ? attempt.updated_at : undefined,
       },
       deps.fetchFn,
     );
@@ -325,7 +329,8 @@ export async function runAnalysisWorkflow(
     {
       attemptId: input.attemptId,
       operationId: input.operationId,
-      report: output as unknown as Record<string, unknown>,
+      report: output,
+      expectedUpdatedAt: typeof attempt.updated_at === "string" ? attempt.updated_at : undefined,
     },
     deps.fetchFn,
   );

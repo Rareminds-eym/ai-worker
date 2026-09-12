@@ -17,4 +17,14 @@ export interface Env {
   EMBEDDING_SERVICE?: {
     embedText(text: string, taskType?: string): Promise<unknown>;
   };
+  /** Durable assessment-analysis Workflow (declared in wrangler.toml). */
+  ANALYSIS_WORKFLOW?: {
+    create(options: { id: string; params?: unknown }): Promise<{ id: string }>;
+    get(id: string): Promise<unknown>;
+  };
+  /** Durable artifact-evaluation Workflow (declared in wrangler.toml). */
+  ARTIFACT_WORKFLOW?: {
+    create(options: { id: string; params?: unknown }): Promise<{ id: string }>;
+    get(id: string): Promise<unknown>;
+  };
 }

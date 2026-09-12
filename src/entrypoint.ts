@@ -1,13 +1,12 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { CancelExecutionInputSchema, ExecutionEnvelopeSchema } from "@rareminds-eym/ai-protocol";
 import type {
+  AiJobAccepted,
   AiResult,
-  AnalyzeOutput,
   AptitudeQuestionsOutput,
   CourseQuestionsOutput,
   ExecutionStatus,
   GrowthPlanOutput,
-  GradeSubmissionOutput,
   KeywordsOutput,
   KnowledgeQuestionsOutput,
   ProgramPathsOutput,
@@ -18,6 +17,7 @@ import type {
 } from "@rareminds-eym/ai-protocol";
 import { dispatchEducator } from "./gateway/dispatchEducator.js";
 import type { DuplicatePointer } from "./gateway/dispatchEducator.js";
+import { dispatchOrchestrator } from "./gateway/dispatchOrchestrator.js";
 import type { EmbeddingBinding } from "./services/embeddingClient.js";
 import type { Env } from "./env.js";
 import { dispatchCareerChat } from "./gateway/dispatch.js";
@@ -58,9 +58,49 @@ function depsFromEnv(env: Env): DispatchDeps {
   };
 }
 
+function statusDeps(env: Env) {
+  if (!env.EXECUTION_LEDGER) throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
+  return {
+    execStore: doExecutionStore(env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("v1"))),
+    nowMs: () => Date.now(),
+  };
+}
+
+async function controlContext(
+  env: Env,
+  action: "execution.status" | "execution.cancel",
+  request: unknown,
+): Promise<{ executionId: string; requestId: string; owner: { userId: string; product: string } }> {
+  const secret = env.AI_ASSERT_SECRET ?? "";
+  if (!secret || !env.EXECUTION_LEDGER) {
+    throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
+  }
+  const parsed = ExecutionEnvelopeSchema.extend({
+    input: CancelExecutionInputSchema,
+  }).safeParse(request);
+  if (!parsed.success) {
+    throw new WorkerError("INVALID_INPUT", "Invalid status request");
+  }
+  const claims = await verifyAssertion(secret, parsed.data.executionAssertion, {
+    audience: "ai-api",
+  });
+  if (claims.action !== action) {
+    throw new WorkerError("UNAUTHORIZED", "Assertion action does not match request");
+  }
+  if (claims.issuer !== claims.product || (claims.issuer !== "skillpassport" && claims.issuer !== "lte")) {
+    throw new WorkerError("UNAUTHORIZED", "Assertion issuer is not authorized for this product");
+  }
+  return {
+    executionId: parsed.data.input.executionId,
+    requestId: parsed.data.requestId,
+    owner: { userId: claims.userId, product: claims.product },
+  };
+}
+
 /**
- * Typed RPC surface. Methods arrive with their vertical slice
- * (manifest + tools + tests); unimplemented actions stay denied.
+ * Typed RPC surface. Only these methods are RPC-visible; all helpers
+ * (request deps, status deps, control context) are module-local functions
+ * above — never class members that would stay callable at runtime.
  */
 export class AiService extends WorkerEntrypoint<Env> {
   careerTalentStrategist(request: unknown): Promise<Response | AiResult<KeywordsOutput> | AiResult<RoleOverviewOutput>> {
@@ -72,14 +112,13 @@ export class AiService extends WorkerEntrypoint<Env> {
   ): Promise<
     | AiResult<GrowthPlanOutput>
     | AiResult<ProgramPathsOutput>
-    | AiResult<AnalyzeOutput>
     | AiResult<TutorSuggestionsOutput>
     | AiResult<CourseQuestionsOutput>
     | AiResult<AptitudeQuestionsOutput>
     | AiResult<KnowledgeQuestionsOutput>
     | AiResult<StreamingAptitudeOutput>
     | AiResult<SummarizeVideoOutput>
-    | AiResult<GradeSubmissionOutput>
+    | AiJobAccepted
     | Response
     | DuplicatePointer
   > {
@@ -90,46 +129,35 @@ export class AiService extends WorkerEntrypoint<Env> {
         internalSecret: this.env.AI_INTERNAL_SECRET ?? "",
         internalBaseUrl: this.env.SKILLPASSPORT_INTERNAL_URL ?? "",
         embedding: this.env.EMBEDDING_SERVICE as EmbeddingBinding | undefined,
+        analysisWorkflow: this.env.ANALYSIS_WORKFLOW,
+        artifactWorkflow: this.env.ARTIFACT_WORKFLOW,
       },
       request,
     );
   }
 
-  private async controlContext(
-    action: "execution.status" | "execution.cancel",
-    request: unknown,
-  ): Promise<{ executionId: string; requestId: string }> {
-    const secret = this.env.AI_ASSERT_SECRET ?? "";
-    if (!secret || !this.env.EXECUTION_LEDGER) {
-      throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
-    }
-    const parsed = ExecutionEnvelopeSchema.extend({
-      input: CancelExecutionInputSchema,
-    }).safeParse(request);
-    if (!parsed.success) {
-      throw new WorkerError("INVALID_INPUT", "Invalid status request");
-    }
-    const claims = await verifyAssertion(secret, parsed.data.executionAssertion, {
-      audience: "ai-api",
-    });
-    if (claims.action !== action) {
-      throw new WorkerError("UNAUTHORIZED", "Assertion action does not match request");
-    }
-    return { executionId: parsed.data.input.executionId, requestId: parsed.data.requestId };
-  }
-
-  private statusDeps() {
-    if (!this.env.EXECUTION_LEDGER) throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
-    return {
-      execStore: doExecutionStore(this.env.EXECUTION_LEDGER.get(this.env.EXECUTION_LEDGER.idFromName("v1"))),
-      nowMs: () => Date.now(),
-    };
+  /**
+   * Open-ended front door. Same admission/finalization discipline as the
+   * persona methods; the door plans over its catalogue and streams the
+   * versioned door contract. Dormant until its manifest enables it.
+   */
+  orchestrator(request: unknown): Promise<Response> {
+    const deps = depsFromEnv(this.env);
+    return dispatchOrchestrator(
+      {
+        ...deps,
+        internalSecret: this.env.AI_INTERNAL_SECRET ?? "",
+        internalBaseUrl: this.env.SKILLPASSPORT_INTERNAL_URL ?? "",
+        embedding: this.env.EMBEDDING_SERVICE as EmbeddingBinding | undefined,
+      },
+      request,
+    );
   }
 
   async getExecutionStatus(request: unknown): Promise<AiResult<ExecutionStatus>> {
     try {
-      const { executionId, requestId } = await this.controlContext("execution.status", request);
-      const status = await getStatus(this.statusDeps(), executionId);
+      const { executionId, requestId, owner } = await controlContext(this.env, "execution.status", request);
+      const status = await getStatus(statusDeps(this.env), executionId, owner);
       return { ok: true, data: status, requestId, traceId: requestId };
     } catch (err) {
       if (err instanceof WorkerError) {
@@ -144,8 +172,8 @@ export class AiService extends WorkerEntrypoint<Env> {
 
   async cancelExecution(request: unknown): Promise<AiResult<ExecutionStatus>> {
     try {
-      const { executionId, requestId } = await this.controlContext("execution.cancel", request);
-      const status = await cancelExecution(this.statusDeps(), executionId);
+      const { executionId, requestId, owner } = await controlContext(this.env, "execution.cancel", request);
+      const status = await cancelExecution(statusDeps(this.env), executionId, owner);
       return { ok: true, data: status, requestId, traceId: requestId };
     } catch (err) {
       if (err instanceof WorkerError) {

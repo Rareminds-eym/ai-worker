@@ -246,6 +246,40 @@ export const POLICY: Record<string, ActionPolicy> = {
     featureKey: "artifact_evaluation",
     rateLimitPerMin: 15,
   },
+  // Mirrors ai-tutor-chat.ts educator generation: single gpt-4o-mini (no
+  // fallback chain in source), 2000-token educator override for single-pass
+  // and two-pass final, 800-token silent outline, phase temperature for
+  // single-pass (from the full persisted message count), fixed 0.7 for both
+  // two-pass calls. The 6000-token ceiling covers outline + final + planning.
+  // Educator gating, the 2-use limit, persistence and title generation stay
+  // in Pages. Dormant until contracted.
+  "seniorEducator.generate-material": {
+    budgetCapTokens: 6000,
+    models: ["openai/gpt-4o-mini"],
+    maxOutputTokens: 2000,
+    temperature: 0.7,
+    timeoutMs: 300000,
+    firstTokenMsSlo: 3000,
+    featureKey: "career_ai",
+    rateLimitPerMin: 30,
+  },
+  // Front-door planning policy (pre-cutover decision): cheap deterministic
+  // routing — the plan JSON is small, so 1000 output tokens suffice. The
+  // 48000-token admission ceiling covers planning plus any single enabled
+  // task the door may route to as executors land (v1 executes chat +
+  // keywords; larger tasks need their executor + activation evidence first);
+  // settled to actuals. Per-product entitlement mapping lives in
+  // config/features.ts. Dormant until the full §3.1 gate evidence exists.
+  "orchestrator.assist": {
+    budgetCapTokens: 48000,
+    models: ["openai/gpt-4o-mini", "google/gemini-2.0-flash-001"],
+    maxOutputTokens: 1000,
+    temperature: 0.3,
+    timeoutMs: 60000,
+    firstTokenMsSlo: 3000,
+    featureKey: "career_ai",
+    rateLimitPerMin: 30,
+  },
   // Admission ceiling for analyze (both grades): 12000-token budget cap,,  // 300s timeout. Grade-specific model chains live with their runners and
   // stay within this ceiling — middle reports mirror report-generator.ts
   // (gpt-4o-mini -> gemini-2.0-flash-001, 8000, 0.1); college synthesis
@@ -263,6 +297,6 @@ export const POLICY: Record<string, ActionPolicy> = {
   },
 };
 
-export const OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions";
+export const OPENROUTER_API_URL = "https://openrouter.ai/api/v1";
 export const OPENROUTER_SITE_URL = "https://skillpassport.rareminds.in";
 export const OPENROUTER_SITE_NAME = "SkillPassport AI Worker";

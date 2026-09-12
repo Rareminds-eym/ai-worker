@@ -50,6 +50,7 @@ export interface AttemptData {
   adaptive_aptitude_session_id: string | null;
   all_responses: Record<string, unknown>;
   learner_context?: unknown;
+  updated_at?: unknown;
 }
 
 export async function getAttempt(

@@ -113,4 +113,57 @@ describe("tutor-suggestions dispatch", () => {
     ).rejects.toMatchObject({ code: "FEATURE_ACCESS_DENIED" });
     expect(spent).toBe(0);
   });
+
+  it("executes the planned task, not just any admitted feature", async () => {
+    const { educatorManifest } = await import("../src/agents/senior-educator/manifest.js");
+    const prevSuggest = educatorManifest.features["suggest"].enabled;
+    const prevGrowth = educatorManifest.features["growth-plan"].enabled;
+    educatorManifest.features["suggest"].enabled = true;
+    educatorManifest.features["growth-plan"].enabled = true;
+    try {
+      const secret = "suggest-secret-min-32-chars-000000";
+      const assertion = await signAssertion(secret, {
+        issuer: "skillpassport",
+        audience: "ai-api",
+        action: "seniorEducator.suggest",
+        userId: "u-3",
+        product: "skillpassport",
+        entitlements: ["career_ai"],
+        issuedAt: 1_700_000_000_000,
+        expiresAt: 1_700_000_060_000,
+      });
+      // Planner returns a valid-but-wrong task: must fail, never run suggest.
+      const wrongPlan = JSON.stringify({
+        kind: "delegate",
+        tasks: [{ id: "t1", agentId: "senior-educator", feature: "growth-plan", input: {}, dependsOn: [] }],
+        synthesis: "single",
+      });
+      await expect(
+        dispatchEducator(
+          {
+            execStore: fakeStores().exec,
+            budgetStore: fakeStores().budget,
+            rateStore: fakeStores().rate,
+            assertSecret: secret,
+            newExecutionId: () => "exec-mm",
+            nowMs: () => 1_700_000_010_000,
+            transport: fakeTransport([{ text: wrongPlan }, { done: true }]) as never,
+            traceId: () => "t-mm",
+          },
+          {
+            contractVersion: "1",
+            requestId: "r-mm",
+            operationId: "op-mm",
+            executionAssertion: assertion,
+            actor: { actorId: "u-3", product: "skillpassport" },
+            feature: "suggest",
+            input,
+          },
+        ),
+      ).rejects.toMatchObject({ code: "INVALID_MODEL_OUTPUT" });
+    } finally {
+      educatorManifest.features["suggest"].enabled = prevSuggest;
+      educatorManifest.features["growth-plan"].enabled = prevGrowth;
+    }
+  });
 });

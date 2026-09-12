@@ -66,30 +66,37 @@ export async function* streamWithFallback(
   let last: unknown = new WorkerError("DEPENDENCY_UNAVAILABLE", "No models configured");
   for (const model of policy.models) {
     const start = Date.now();
+    // Provider-reported usage accumulates across chunks; the finally below
+    // records exactly one attempt per model try — including when the
+    // consumer breaks early on `done` (generator return skips trailing
+    // code, but finally always runs) and when the transport throws.
+    let inputTokens: number | null = null;
+    let outputTokens: number | null = null;
+    let failed = false;
     try {
       for await (const chunk of transport.stream(model, messages, policy)) {
+        if (typeof chunk.usage?.inputTokens === "number") {
+          inputTokens = (inputTokens ?? 0) + chunk.usage.inputTokens;
+        }
+        if (typeof chunk.usage?.outputTokens === "number") {
+          outputTokens = (outputTokens ?? 0) + chunk.usage.outputTokens;
+        }
         yield { ...chunk, model };
       }
-      meter.record({
-        kind: "model",
-        label: "stream",
-        inputTokens: null,
-        outputTokens: null,
-        latencyMs: Date.now() - start,
-        model,
-      });
       return;
     } catch (err) {
+      failed = true;
+      last = err;
+      if (!advanceable(err)) throw err;
+    } finally {
       meter.record({
         kind: "model",
-        label: "stream-failed",
-        inputTokens: null,
-        outputTokens: null,
+        label: failed ? "stream-failed" : "stream",
+        inputTokens,
+        outputTokens,
         latencyMs: Date.now() - start,
         model,
       });
-      last = err;
-      if (!advanceable(err)) throw err;
     }
   }
   throw last;

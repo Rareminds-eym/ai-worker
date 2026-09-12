@@ -5,8 +5,10 @@ import {
   buildKeywordsMessages,
 } from "../src/agents/career-talent-strategist/prompts/skillpassport/keywords-v1.js";
 import { POLICY } from "../src/config/policy.js";
-import { fakeTransport } from "./fakes.js";
-import type { Meter } from "../src/integrations/llm/client.js";
+import { dispatchCareerChat } from "../src/gateway/dispatch.js";
+import { signAssertion } from "../src/security/executionAuth.js";
+import { fakeStores, fakeTransport } from "./fakes.js";
+import type { Meter, ModelTransport } from "../src/integrations/llm/client.js";
 
 const policy = {
   models: ["m1"],
@@ -51,5 +53,80 @@ describe("keywords runner", () => {
     await expect(runKeywords(empty, policy, meter(), { field: "Nursing" })).rejects.toMatchObject({
       code: "INVALID_MODEL_OUTPUT",
     });
+  });
+});
+
+describe("keywords dispatch", () => {
+  const secret = "keywords-secret-min-32-chars-0000";
+  const claims = {
+    issuer: "skillpassport",
+    audience: "ai-api",
+    action: "careerTalentStrategist.keywords",
+    userId: "u-kw",
+    product: "skillpassport",
+    entitlements: ["career_ai"],
+    issuedAt: 1_700_000_000_000,
+    expiresAt: 1_700_000_060_000,
+  };
+  const planJson = (feature: string) =>
+    JSON.stringify({
+      kind: "delegate",
+      tasks: [{ id: "t1", agentId: "career-talent-strategist", feature, input: {}, dependsOn: [] }],
+      synthesis: "single",
+    });
+  const sequenced = (steps: string[]): ModelTransport => {
+    let n = 0;
+    return {
+      complete: async () => {
+        const text = steps[Math.min(n, steps.length - 1)] ?? "";
+        n += 1;
+        return { text, usage: { inputTokens: 10, outputTokens: 5 } };
+      },
+      stream: async function* () {},
+    };
+  };
+  const depsFor = (stores: ReturnType<typeof fakeStores>, transport: ModelTransport, op: string) => ({
+    execStore: stores.exec,
+    budgetStore: stores.budget,
+    rateStore: stores.rate,
+    assertSecret: secret,
+    newExecutionId: () => `exec-${op}`,
+    nowMs: () => 1_700_000_010_000,
+    transport,
+    traceId: () => `t-${op}`,
+  });
+  const bodyFor = (assertion: string, op: string) => ({
+    contractVersion: "1",
+    requestId: `r-${op}`,
+    operationId: `op-${op}`,
+    executionAssertion: assertion,
+    actor: { actorId: "u-kw", product: "skillpassport" },
+    feature: "keywords",
+    input: { field: "Nursing" },
+  });
+
+  it("plans against the keywords catalogue and settles completed", async () => {
+    const assertion = await signAssertion(secret, claims);
+    const stores = fakeStores();
+    const out = (await dispatchCareerChat(
+      depsFor(stores, sequenced([planJson("keywords"), "Anatomy, Pharmacology"]), "kw-ok"),
+      bodyFor(assertion, "kw-ok"),
+    )) as { ok: boolean; data?: { keywords: string[] } };
+    expect(out.ok).toBe(true);
+    expect(out.data?.keywords).toEqual(["Anatomy", "Pharmacology"]);
+    expect((await stores.exec.getExecution("exec-kw-ok"))?.state).toBe("completed");
+  });
+
+  it("rejects a chat-task plan on the keywords path (catalogue mismatch)", async () => {
+    const assertion = await signAssertion(secret, claims);
+    const stores = fakeStores();
+    // Denied at plan validation (INVALID_INPUT), before any runner sees it.
+    await expect(
+      dispatchCareerChat(
+        depsFor(stores, sequenced([planJson("chat"), "Anatomy"]), "kw-mismatch"),
+        bodyFor(assertion, "kw-mismatch"),
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect((await stores.exec.getExecution("exec-kw-mismatch"))?.state).toBe("failed");
   });
 });

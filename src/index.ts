@@ -3,6 +3,8 @@ import type { Env } from "./env.js";
 export { ExecutionLedger } from "./state/ExecutionLedger.js";
 export { BudgetLedger } from "./state/BudgetLedger.js";
 export { RateLimiter } from "./state/RateLimiter.js";
+export { AnalysisWorkflow } from "./workflows/analysis/AnalysisWorkflow.js";
+export { ArtifactEvaluationWorkflow } from "./workflows/artifact-evaluation/ArtifactEvaluationWorkflow.js";
 import { WorkerError } from "./gateway/errors.js";
 import { getCorsHeaders, handleError, jsonError, jsonOk } from "./gateway/response.js";
 import { readJsonBody } from "./gateway/validate.js";

@@ -37,18 +37,34 @@ export interface FinalizeDeps {
 /**
  * Single settlement point: budget actuals, terminal state, durable usage
  * outbox. Runs at the real terminal event, including stream close and
- * failure — never on Response creation alone.
+ * failure — never on Response creation alone. Exactly-once per execution:
+ * the terminal transition is guarded on `running`, so a repeat finalization
+ * (retry, double terminal event) or a late completion after cancellation
+ * moves zero rows and appends no outbox row.
  */
 export async function finalizeExecution(
   deps: FinalizeDeps,
   executionId: string,
-  outcome: { state: "completed" | "failed" | "cancelled"; usage: UsageMeter; requestId: string; traceId: string },
-): Promise<void> {
+  outcome: {
+    state: "completed" | "failed" | "cancelled";
+    usage: UsageMeter;
+    requestId: string;
+    traceId: string;
+    /**
+     * Stored in the execution record for status polling. Defaults to the
+     * state string; durable jobs store a small JSON receipt (callers read
+     * the full proposal from the owning app's idempotent apply path).
+     */
+    result?: string | null;
+  },
+): Promise<boolean> {
+  const result = outcome.result === undefined ? outcome.state : outcome.result;
+  const transitioned = await deps.execStore.transitionTerminal(executionId, outcome.state, result, deps.nowMs());
+  if (!transitioned) return false;
   const total =
     (outcome.usage.inputTokens ?? 0) + (outcome.usage.outputTokens ?? 0);
   await deps.budgetStore.settle(executionId, total);
   const now = deps.nowMs();
-  await deps.execStore.setTerminal(executionId, outcome.state, outcome.state, now);
   const outboxId = await deps.execStore.outboxAppend(
     executionId,
     JSON.stringify({
@@ -71,4 +87,5 @@ export async function finalizeExecution(
       // Left undelivered for the reconciler; never throws.
     }
   }
+  return true;
 }

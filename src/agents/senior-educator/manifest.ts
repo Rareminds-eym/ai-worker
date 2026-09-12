@@ -4,7 +4,7 @@ import { WorkerError } from "../../gateway/errors.js";
 export const EDUCATOR_AGENT_ID = "senior-educator" as const;
 export const EDUCATOR_AGENT_VERSION = "1.0.0" as const;
 
-export type EducatorFeatureName = "growth-plan" | "program-paths" | "analyze" | "suggest" | "tutor-chat" | "generate-course" | "generate-aptitude" | "generate-knowledge" | "generate-aptitude-stream" | "summarize-video" | "grade-submission";
+export type EducatorFeatureName = "growth-plan" | "program-paths" | "analyze" | "suggest" | "tutor-chat" | "generate-course" | "generate-aptitude" | "generate-knowledge" | "generate-aptitude-stream" | "summarize-video" | "grade-submission" | "generate-material";
 
 export interface EducatorFeaturePolicy {
   enabled: boolean;
@@ -44,6 +44,8 @@ export const educatorManifest: EducatorManifest = {
     "summarize-video": { enabled: false, budgetCapTokens: 16000, timeoutMs: 300000, stream: false },
     // LTE evaluation slice (first cross-app surface); dormant until goldens pass.
     "grade-submission": { enabled: false, budgetCapTokens: 48000, timeoutMs: 300000, stream: false },
+    // Educator worksheet/lesson-plan generation slice; dormant until goldens pass.
+    "generate-material": { enabled: false, budgetCapTokens: 6000, timeoutMs: 300000, stream: true },
   },
   allowedAgents: [],
   maxHops: 1,

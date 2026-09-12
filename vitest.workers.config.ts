@@ -9,8 +9,7 @@ export default defineConfig({
       // (wrangler.toml -> service "embedding-api"). Runtime ledger tests
       // never call it; miniflare just needs the service to exist at
       // startup. Production wiring is unchanged.
-      miniflare: {
-        workers: [
+      miniflare: {        workers: [
           {
             name: "embedding-api",
             modules: true,

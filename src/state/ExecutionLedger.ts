@@ -28,6 +28,29 @@ export class ExecutionLedger extends DurableObject<Env> {
         sql.exec(`CREATE TABLE IF NOT EXISTS usage_events (
           execution_id TEXT PRIMARY KEY, event TEXT NOT NULL, recorded_at INTEGER NOT NULL
         )`);
+        sql.exec(`CREATE TABLE IF NOT EXISTS plans (
+          operation_id TEXT PRIMARY KEY, execution_id TEXT NOT NULL,
+          manifest_version TEXT NOT NULL, feature TEXT NOT NULL,
+          input_revision TEXT NOT NULL, created_at INTEGER NOT NULL
+        )`);
+        // Ownership + idempotency-identity migration (v2): ALTER is not
+        // idempotent, so columns are added only when missing. Owner binds
+        // every execution to its actor/product/action; identity binds every
+        // idempotency record to the request it deduplicates.
+        const execCols = new Set(
+          sql.exec<{ name: string }>(`PRAGMA table_info(executions)`).toArray().map((c) => c.name),
+        );
+        if (!execCols.has("user_id")) sql.exec(`ALTER TABLE executions ADD COLUMN user_id TEXT NOT NULL DEFAULT ''`);
+        if (!execCols.has("product")) sql.exec(`ALTER TABLE executions ADD COLUMN product TEXT NOT NULL DEFAULT ''`);
+        if (!execCols.has("action")) sql.exec(`ALTER TABLE executions ADD COLUMN action TEXT NOT NULL DEFAULT ''`);
+        const idemCols = new Set(
+          sql.exec<{ name: string }>(`PRAGMA table_info(idempotency)`).toArray().map((c) => c.name),
+        );
+        if (!idemCols.has("actor")) sql.exec(`ALTER TABLE idempotency ADD COLUMN actor TEXT NOT NULL DEFAULT ''`);
+        if (!idemCols.has("action")) sql.exec(`ALTER TABLE idempotency ADD COLUMN action TEXT NOT NULL DEFAULT ''`);
+        if (!idemCols.has("payload_hash")) {
+          sql.exec(`ALTER TABLE idempotency ADD COLUMN payload_hash TEXT NOT NULL DEFAULT ''`);
+        }
         return sql;
       });
     }
@@ -36,23 +59,54 @@ export class ExecutionLedger extends DurableObject<Env> {
 
   async getExecution(
     id: string,
-  ): Promise<{ id: string; state: string; result: string | null; updatedAt: number | null } | null> {
+  ): Promise<{
+    id: string;
+    state: string;
+    result: string | null;
+    updatedAt: number | null;
+    userId: string;
+    product: string;
+    action: string;
+  } | null> {
     const row = (await this.storage())
-      .exec<{ id: string; state: string; result: string | null; updated_at: number | null }>(
-        "SELECT id, state, result, updated_at FROM executions WHERE id = ?",
+      .exec<{
+        id: string;
+        state: string;
+        result: string | null;
+        updated_at: number | null;
+        user_id: string;
+        product: string;
+        action: string;
+      }>(
+        "SELECT id, state, result, updated_at, user_id, product, action FROM executions WHERE id = ?",
         id,
       )
       .toArray()[0];
     if (!row) return null;
-    return { id: row.id, state: row.state, result: row.result, updatedAt: row.updated_at };
+    return {
+      id: row.id,
+      state: row.state,
+      result: row.result,
+      updatedAt: row.updated_at,
+      userId: row.user_id,
+      product: row.product,
+      action: row.action,
+    };
   }
 
-  async createExecution(id: string, now: number): Promise<void> {
+  async createExecution(
+    id: string,
+    now: number,
+    owner: { userId: string; product: string; action: string } = { userId: "", product: "", action: "" },
+  ): Promise<void> {
     (await this.storage()).exec(
-      "INSERT OR IGNORE INTO executions (id, state, result, created_at, updated_at) VALUES (?, 'running', NULL, ?, ?)",
+      "INSERT OR IGNORE INTO executions (id, state, result, created_at, updated_at, user_id, product, action) VALUES (?, 'running', NULL, ?, ?, ?, ?, ?)",
       id,
       now,
       now,
+      owner.userId,
+      owner.product,
+      owner.action,
     );
   }
 
@@ -66,22 +120,53 @@ export class ExecutionLedger extends DurableObject<Env> {
     );
   }
 
-  async getIdempotentOp(operationId: string): Promise<{ execution_id: string; outcome: string } | null> {
+  /**
+   * Terminal transition guarded on `running`: exactly one finalizer wins.
+   * A late completion after cancellation (or a repeated finalization) moves
+   * zero rows, so terminal states are never overwritten and no duplicate
+   * outbox row follows. Returns true only for the winner.
+   */
+  async transitionTerminal(id: string, state: string, result: string | null, now: number): Promise<boolean> {
+    const cursor = (await this.storage()).exec(
+      "UPDATE executions SET state = ?, result = ?, updated_at = ? WHERE id = ? AND state = 'running'",
+      state,
+      result,
+      now,
+      id,
+    );
+    return cursor.rowsWritten > 0;
+  }
+
+  async getIdempotentOp(operationId: string): Promise<{
+    execution_id: string;
+    outcome: string;
+    actor: string;
+    action: string;
+    payload_hash: string;
+  } | null> {
     const row = (await this.storage())
-      .exec<{ execution_id: string; outcome: string }>(
-        "SELECT execution_id, outcome FROM idempotency WHERE operation_id = ?",
+      .exec<{ execution_id: string; outcome: string; actor: string; action: string; payload_hash: string }>(
+        "SELECT execution_id, outcome, actor, action, payload_hash FROM idempotency WHERE operation_id = ?",
         operationId,
       )
       .toArray()[0];
     return row ?? null;
   }
 
-  async putIdempotentOp(operationId: string, executionId: string, outcome: string): Promise<boolean> {
+  async putIdempotentOp(
+    operationId: string,
+    executionId: string,
+    outcome: string,
+    identity: { actor: string; action: string; payloadHash: string } = { actor: "", action: "", payloadHash: "" },
+  ): Promise<boolean> {
     const cursor = (await this.storage()).exec(
-      "INSERT OR IGNORE INTO idempotency (operation_id, execution_id, outcome) VALUES (?, ?, ?)",
+      "INSERT OR IGNORE INTO idempotency (operation_id, execution_id, outcome, actor, action, payload_hash) VALUES (?, ?, ?, ?, ?, ?)",
       operationId,
       executionId,
       outcome,
+      identity.actor,
+      identity.action,
+      identity.payloadHash,
     );
     return cursor.rowsWritten > 0;
   }
@@ -137,5 +222,44 @@ export class ExecutionLedger extends DurableObject<Env> {
       now,
     );
     return cursor.rowsWritten > 0;
+  }
+
+  /**
+   * Accepted-plan checkpoint: first write wins per operation. A scheduling
+   * retry reuses the recorded plan versions instead of minting new ones.
+   */
+  async putPlan(
+    operationId: string,
+    executionId: string,
+    manifestVersion: string,
+    feature: string,
+    inputRevision: string,
+    now: number,
+  ): Promise<boolean> {
+    const cursor = (await this.storage()).exec(
+      "INSERT OR IGNORE INTO plans (operation_id, execution_id, manifest_version, feature, input_revision, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      operationId,
+      executionId,
+      manifestVersion,
+      feature,
+      inputRevision,
+      now,
+    );
+    return cursor.rowsWritten > 0;
+  }
+
+  async getPlan(operationId: string): Promise<{
+    execution_id: string;
+    manifest_version: string;
+    feature: string;
+    input_revision: string;
+  } | null> {
+    const row = (await this.storage())
+      .exec<{ execution_id: string; manifest_version: string; feature: string; input_revision: string }>(
+        "SELECT execution_id, manifest_version, feature, input_revision FROM plans WHERE operation_id = ?",
+        operationId,
+      )
+      .toArray()[0];
+    return row ?? null;
   }
 }

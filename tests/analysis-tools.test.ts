@@ -20,7 +20,9 @@ const creds: ServiceCredentials = {
 };
 
 function okJson(data: unknown): Response {
-  return new Response(JSON.stringify({ ok: true, data }), {
+  // Real gateway envelope shape (includes requestId — a previous mock
+  // omitted it and hid a strict-schema rejection of every real response).
+  return new Response(JSON.stringify({ ok: true, requestId: "r-gw", data }), {
     status: 200,
     headers: { "Content-Type": "application/json" },
   });
@@ -63,6 +65,14 @@ describe("internal client auth shape", () => {
 });
 
 describe("analysis tools", () => {
+  it("accepts the real gateway envelope and rejects the legacy shape", async () => {
+    const { InternalResultSchema } = await import("@rareminds-eym/ai-protocol");
+    expect(
+      InternalResultSchema.safeParse({ ok: true, requestId: "r-1", data: {} }).success,
+    ).toBe(true);
+    expect(InternalResultSchema.safeParse({ ok: true, data: {} }).success).toBe(false);
+  });
+
   it("validates inputs before any fetch", async () => {
     let called = 0;
     const spy = (async () => {
@@ -97,14 +107,14 @@ describe("analysis tools", () => {
     expect(sets).toHaveLength(1);
     const adaptive = await getAdaptive(
       creds,
-      { sessionId: "123e4567-e89b-12d3-a456-426614174000" },
+      { attemptId: "123e4567-e89b-12d3-a456-426614174000", sessionId: "123e4567-e89b-12d3-a456-426614174000" },
       (async () => okJson({ session: null, results: null })) as typeof fetch,
     );
     expect(adaptive).toEqual({ session: null, results: null });
     await expect(
       getAdaptive(
         creds,
-        { sessionId: "123e4567-e89b-12d3-a456-426614174000" },
+        { attemptId: "123e4567-e89b-12d3-a456-426614174000", sessionId: "123e4567-e89b-12d3-a456-426614174000" },
         (async () => okJson({ nope: 1 })) as typeof fetch,
       ),
     ).rejects.toMatchObject({ code: "INVALID_MODEL_OUTPUT" });
@@ -120,19 +130,45 @@ describe("analysis tools", () => {
   });
 
   it("submitAnalysisProposal validates receipts", async () => {
-    const fetchFn = (async () =>
-      okJson({ attemptId: "a", applied: true, duplicate: false, at: "t" })) as typeof fetch;
+    const report = {
+      gradeLevel: "middle",
+      capabilityWheel: [],
+      reports: {
+        character_strengths_descriptions: [],
+        capability_insights: {},
+        assessmentReport: "",
+        mission_recommendations: [],
+        my_interest_worlds: [],
+        explorer_insights: { exploredWorlds: [], toExploreWorlds: [] },
+        thinking_styles: [],
+      },
+    };
+    const seen: unknown[] = [];
+    const fetchFn = (async (url: unknown, init?: { body?: unknown }) => {
+      seen.push(JSON.parse(String((init as { body: string }).body)));
+      return okJson({ attemptId: "a", applied: true, duplicate: false, at: "t" });
+    }) as typeof fetch;
     const receipt = await submitAnalysisProposal(
       creds,
-      { attemptId: "123e4567-e89b-12d3-a456-426614174000", operationId: "op-1", report: { ok: true } },
+      {
+        attemptId: "123e4567-e89b-12d3-a456-426614174000",
+        operationId: "op-1",
+        report,
+        expectedUpdatedAt: "2026-09-12T00:00:00.000Z",
+      },
       fetchFn,
     );
     expect(receipt).toMatchObject({ applied: true, duplicate: false });
+    // Structured report + revision token cross the wire intact.
+    expect(seen[0]).toMatchObject({
+      action: "analysis:apply",
+      payload: { expectedUpdatedAt: "2026-09-12T00:00:00.000Z" },
+    });
     const bad = (async () => okJson({ nope: 1 })) as typeof fetch;
     await expect(
       submitAnalysisProposal(
         creds,
-        { attemptId: "123e4567-e89b-12d3-a456-426614174000", operationId: "op-1", report: {} },
+        { attemptId: "123e4567-e89b-12d3-a456-426614174000", operationId: "op-1", report },
         bad,
       ),
     ).rejects.toMatchObject({ code: "INVALID_MODEL_OUTPUT" });

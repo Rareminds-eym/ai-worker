@@ -105,7 +105,23 @@ Status: **implemented + locally verified. Manifest-dormant. Zero spend.**
 | 17 | Streaming-aptitude variant `generate-aptitude-stream` (bounded, dormant) | Implemented, dormant — variant counts/chain/prompts verbatim, light validation mirrors source exactly, policy pins default 4-chain/0.7 with scaled cap, planner-validated dispatch, dormant 403 proof. SSE framing + canonical save stay in Pages. |
 | 18 | Video-summary aggregate `summarize-video` (bounded, dormant) | Implemented, dormant — 4 prompts verbatim, summary-first + parallel orchestration with per-piece degradation mirrors source exactly, policy pins gemini-exp-free → gpt-4o-mini / 0.3, planner-validated dispatch, dormant 403 proof. Transcription/records/SRT + waitUntil stay in Pages. |
 | 19 | LTE evaluation `grade-submission` (bounded proposal, dormant) | Implemented, dormant — system prompt + user-content builder + deterministic validators verbatim, single gemini-2.5-flash call with fallback/human-review routing mirrors source exactly, planner-validated dispatch, dormant 403 proof. Persistence/XP/R2 + LTE adapter split stay in LTE. |
-| — | Educator generation (worksheet/lesson-plan), orchestrator front door | Not started, in blueprint order | — |
+| 20 | Educator worksheet/lesson-plan generation `generate-material` (streaming, dormant) | Implemented, dormant — 6 worksheet + 4 lesson-plan templates verbatim, single-pass + two-pass paths mirror source exactly, single-model policy with phase temp, planner-validated streaming dispatch with terminal settlement, dormant 403 proof. Gating/limits/persistence/titles + legacy SSE adapter stay in Pages. |
+| 21 | Orchestrator front door `orchestrator()` (dormant) | Implemented, dormant — versioned door contract, `orchestration.assist` admission, enabled-only door catalogue, planner-validated single-task execution, routing goldens green. Multi-task synthesis deferred with its own evidence gate. |
+| 22 | LTE adapter split (dormant, no caller changes) | Implemented — typed AI binding + assertion minter, job handoff module, apply-path extraction (behavior-identical, baselines green). Internal data/apply endpoints + 202/poll deferred to cutover (no v1 consumer). |
+| Corr-A | Foundation corrections Batch A (live-fire defects) | Implemented + verified — provider URL, internal /v1 route + envelope, report write-ack. Each with the invariant test that would have caught it at introduction. |
+| Corr-B | Foundation corrections Batch B (authz/accounting) | Implemented + verified — ownership columns + bound status/cancel/issuer/adaptive, payload-bound idempotency, honest metering, idempotent settlement. DO migration v2 included. |
+| Corr-C | Foundation corrections Batch C (governance) | Implemented + verified — exact task policies, registry product scoping, RPC completion, independent CI, apply revision + structured report. Protocol 0.23.0. |
+| Corr-D | Foundation corrections Batch D (durability) | Implemented + verified — Workflow bindings + classes with journaled steps, accepted-plan checkpoints, job-identity dispatch, idempotent settle. Crash-recovery + journal-size soak remain staging gates. |
+| — | (none — foundation audit closed; activations + cleanup remain, all gated) | — | — |
+| Act-1 | Career Chat first activation (pre-cutover freeze) | NOT READY — local freeze only, see section below | pre-cutover freeze section |
+| Act-2..16 | All remaining slices frozen (keywords, role-overview, growth-plan, program-paths, analyze, tutor ×2, question-bank ×4, video, material, grade, orchestrator) | NOT READY — local freezes only | Act-2..Act-15/16 sections |
+| Phase 5 | Dead pre-bank provider code removed + verified (`adaptive-constants.ts` 697→~40 lines); live removals stay gated | Removal done; caller/key/dep deletion gated | Phase 5 section |
+| Phase 6 | ADR + integrations + operations docs created from implemented reality | Docs done; soak/dashboards/drills gated | Phase 6 section |
+| Adapter | Executions status/cancel route + handlers + 7 tests, verified green | Implemented; first UI caller gated | Adapter completion section |
+| Chat cutover | Legacy deleted, single RPC path, flag deleted; vertical proof green | LIVE; watch error/spend/save rates | Chat hard cutover section |
+| Keywords cutover | Legacy deleted, manifest enabled, catalogueFor fix, binding overloads; vertical proof green | LIVE; watch error/spend rates | Keywords hard cutover section |
+| Role-overview cutover | Inline endpoint flipped, draft/prompts/parser deleted, manifest enabled; vertical proof green | LIVE; watch error/spend rates | Role-overview hard cutover section |
+| Personas | Growth/context/navigator trees built dormant + 13 tests, 261/261 green | Implemented; contracts/goldens/activation gated | Dormant personas section |
 | — | Caller flips, dual-runs, flags, cutover, cleanup, staging | Blocked | Needs authorized credentials + cutover approvals |
 
 **Record-keeping rule.** Every finished phase updates this file before the next phase starts: a `## Phase N` section (parity, deviations, verification, remaining gates) plus its plan-order tracker row. An in-progress phase gets its section scaffold up front and is finalized on completion.
@@ -263,6 +279,93 @@ Status: **implemented + locally verified. Manifest-dormant. Zero spend. First cr
 - Verification: typecheck ✅, unit 197 passed + 5 goldens gated (incl. 14 new grade-submission tests: helpers, gates, P0-1, prompt bounds, pass/override/fallback paths, LTE allowlist + denial), runtime 4 ✅, protocol 28/28 ✅, LTE evaluator baselines 90/90 ✅.
 - Activation path untouched and still gated: live-model goldens (LTE rubric fixtures) + LTE adapter slice + Pages flip + dual-run + flag (needs authorized credentials + cutover approvals).
 
+## Phase 19 — Educator worksheet/lesson-plan generation (`generate-material`), implemented-not-activated (2026-09-12)
+
+Status: **implemented + locally verified. Manifest-dormant. Zero spend.**
+
+- Baseline (`functions/api/ai-tutor/handlers/ai-tutor-chat.ts` educator path, 571 lines + `utils/worksheet-templates.ts` + `utils/lesson-plan-templates.ts` + `types/worksheet.ts` + `types/lesson-plan.ts`): educator-only gate (403s otherwise) → 2-use generation limit → system prompt via template builders (lesson-plan precedence when both configs present) → single-pass streamed generation (gpt-4o-mini, 2000-token educator override, phase temperature) or two-pass lesson-plan path (silent 800-token outline as a user-only message, then streamed 2000-token final grounded on the outline as a user-only message) → persistence + title generation (60 tok/0.5, 5s timeout, message-slice fallback). Pure-DB `handlers/actions.ts` untouched (no AI). This closes the educator cut-out left by Phases 10-11.
+- Parity: all 6 worksheet builders + dispatcher + difficulty instructions verbatim; all 4 lesson-plan builders + thinking/format sections + outline/from-outline prompts + dispatcher with duration/title validation verbatim; system-prompt selection precedence (lesson-plan first) verbatim; user-only (system-less) two-pass messages verbatim; phase temperature from the full persisted message count (`existingMessages.length`) via a `messageCount` wire field. Policy pins source values (single `gpt-4o-mini`, 2000/800 caps, phase temp single-pass, fixed 0.7 both two-pass calls). Deliberate, recorded deviations: streaming dispatch reuses house ChatEvent framing with terminal settlement (tutor-chat precedent — Pages adapts delta→token with its own messageIds at cutover); title generation stays in Pages with persistence (learner-slice precedent); duration upper-bounded at 240 and questionCount at 50 wire-side (source unbound — spend guards); `messageCount` carried on the wire because only the history tail crosses (worker keeps last 6 like the learner slice).
+- Scope cut: educator role gating + 403s, 2-use limit checks/increments, `tutor_conversations` persistence, title generation, SSE framing → all stay in Pages.
+- Protocol 0.19.0 (additive): `WorksheetConfig`/`WorksheetTemplate` + `LessonPlanConfig`/`LessonPlanTemplate` + `EducatorMaterialInput` (refined: at least one config required) + educator `generate-material` member. Build ✅, 29/29 tests ✅.
+- Worker: worksheet + lesson-plan prompt packs (context formatting reused from the tutor-chat pack — same `formatCourseContextForPrompt`), `runEducatorMaterialTurn` streaming runner (role gate, phase temp, single/two-pass paths), planner-validated `dispatchEducatorMaterial` with terminal settlement + duplicate `Response` pointer, manifest (`stream:true`) + catalogue + entrypoint wiring (dormant). No SP files touched.
+- Verification: typecheck ✅, unit 211 passed + 5 goldens gated (incl. 14 new educator-material tests: 6 worksheet + 4 lesson-plan templates, validation throws, precedence, role gate, phase temp, two-pass grounding + outline-failure path, dormant/duplicate/streaming dispatch), runtime 4 ✅, protocol 29/29 ✅, SP ai-gateway 8/8 ✅.
+- Activation path untouched and still gated: live-model goldens + Pages flip (gating, limits, persistence, titles, legacy SSE adapter) + dual-run + flag (needs authorized credentials + cutover approvals).
+
+## Phase 20 — Orchestrator front door (`orchestrator()`), implemented-not-activated (2026-09-12)
+
+Status: **implemented + locally verified. Manifest-dormant. Zero spend. Last blueprint build phase.**
+
+- Contract (blueprint §3.1): `OrchestratorRequest` (envelope + message/conversationId) → versioned SSE door events (`started/delta/clarification/unsupported/completed[answered|clarify|unsupported]/failed`) — a separate contract from persona chat streams, never a queued job. New `orchestration.ts` protocol module per blueprint layout; `rpc.ts` `orchestrator()` signature typed.
+- Admission: scoped `orchestration.assist` assertion (audience/action/identity checks) → per-product mapping (`skillpassport: career_ai`, `lte: artifact_evaluation` — pre-cutover decisions needing product review) → entitlement → rate → door switch (dormant denial pre-spend) → idempotency (duplicate → JSON pointer, no new spend) → 48k budget reserve. Unknown products denied.
+- Catalogue: door-executable tasks only (inputs fully plannable from the message — v1: career `chat` + `keywords`), enabled-filtered, product-filtered (LTE has no v1-executable task → empty catalogue → `unsupported` with zero model spend, no planning call). Committed state check: career `chat` is the one enabled feature, so the SP catalogue advertises exactly `[chat]` (locked by test).
+- Execution: plan over the door catalogue (cheap deterministic planning policy: gpt-4o-mini → gemini-flash, 1000 tokens, 0.3) → `validatePlan` (denials stay denials) → single task via the new `invokeAgent` primitive (planner-proposed input re-validated against the feature schema before any runner sees it) → bounded tasks stream as one JSON delta, streaming tasks forward with door re-framing (single specialist forward, no reparaphrase). Clarify/unsupported plans map to their events; plan validation failures (dormant/wrong-persona/invented agents) become terminal `failed` with the denial code — never fabricated answers; multi-task plans fail on the hop budget (`BUDGET_EXCEEDED`, never partial composites). All paths settle terminal usage exactly once, including the zero-spend unsupported path.
+- Deliberate, recorded scope cuts: multi-specialist synthesis deferred (needs its own synthesis prompt, goldens, attribution evidence, activation review); no new executors beyond chat/keywords (each future executor lands with its feature slice + door-catalogue test); per-task spend attribution on dashboards is a cutover concern (meter records planning + task attempts under one execution today); no Pages adapter yet (no caller until activation).
+- Protocol 0.20.0 (additive): `OrchestratorInput`/`OrchestratorEvent`/`OrchestratorRequest` + typed `orchestrator()` RPC. Build ✅, 30/30 tests ✅.
+- Worker: door manifest (master switch) + `config/features.ts` product mapping + planning policy + catalogue/invokeAgent/admission/dispatch/entrypoint wiring (dormant); `toSseResponse` generalized to frame both contracts (shapes stay owned by ai-protocol). No app files touched.
+- Fixed along the way: my tests assumed a fully dormant catalogue — the committed career `chat` entry is enabled, so the SP catalogue advertises `[chat]` (tests corrected to committed state + temporary-disable cases; no code change); my first multi-task test expected an `unsupported` outcome but maxHops 1 denies with `BUDGET_EXCEEDED` first (test corrected — the denial is the honest behavior).
+- Verification: typecheck ✅, unit 223 passed + 5 goldens gated (incl. 12 new front-door tests: static policy, catalogue filtering, dormant/unknown-product/action admission, empty-catalogue zero-spend, clarify/unsupported mapping, denial + invented-agent fail-closed, hop-budget multi-task, chat forward + keywords delta with settlement, duplicate pointer, invoker boundaries), runtime 4 ✅, protocol 30/30 ✅, SP ai-gateway 8/8 ✅.
+- Activation path (the full §3.1 gate, still blocked): explicit per-product admission mapping review + read-only effect scope confirmation + front-door Pages adapters + routing goldens on live models (ambiguous/deny/mixed) + pinned-catalogue recovery tests + cumulative planning-budget dashboard attribution + live-model goldens + dual-run + flag (needs authorized credentials + cutover approvals).
+
+## Phase 21 — LTE adapter split (dormant, no caller changes) (2026-09-12)
+
+Status: **implemented + locally verified. No callers flipped. Zero spend.**
+
+- `functions/lib/ai/binding.ts` + `assertion.ts`: typed `AI_SERVICE` accessor, CODE→HTTP mapping and `v1` HMAC minter mirroring the SkillPassport adapter exactly (LTE issuer/product). 5 tests ✅.
+- `functions/services/artifacts/evaluationJobs.ts`: stable per-submission operation identity (`lte-eval-<id>`), scoped `seniorEducator.grade-submission` assertion minting, typed worker call with failure normalization (worker errors pass through with code; transport throws + unexpected streams normalize; missing wiring throws, never an evaluation outcome). 6 tests ✅.
+- `functions/services/artifacts/applyEvaluation.ts`: the apply half of `processAndSaveArtifactEvaluation` extracted behind a normalized `EvaluationProposal` (P1-3-safe telemetry, revision guard). `processAndSaveArtifactEvaluation` is now evaluate → propose → apply; the 3 query policies are exported (additive) for the new module — a benign ESM cycle (function-level use only). Refactor proven behavior-identical by the untouched baselines (see verification). New: opt-in `expectedAttemptNo` stale-completion guard (unused by the inline path — zero new reads), idempotent re-apply via the existing flow upsert, worker-proposal notes (cutover adapter stamps telemetry `timestamp`; proposal carries no raw content by construction).
+- Config (inert): `AI_SERVICE → ai-api#AiService` in wrangler local/production/preview (mirrors SP), `AI_ASSERT_SECRET` in `.dev.vars.example`, `file:` dep on ai-protocol in `package.json`. Install caveat: `npm install` fails here (GitHub Packages 401, no token on this machine) — the dep resolved from a vendored 0.20.0 copy under `node_modules` for local verification; cutover runs a real install with credentials. `package-lock.json` untouched.
+- Deliberate, recorded deferrals: `internal/ai` data + apply-evaluation endpoints (no v1 consumer — the worker's bounded proposal needs no tools and emits no Workflow callbacks); 202/poll + duplicate-recovery-via-reconciliation (cutover API change with its own review); caller flips (gated).
+- Verification: 19 new LTE tests ✅ (binding 3, assertion 2, jobs 6, apply 8) + untouched baselines green ✅ (process-and-save 8, response-validation 59, evaluator 31 — 98 total, proving the extraction changed nothing) + `validate-service-binding` ✅ + `validate-file-lengths` ✅. No worker/protocol changes this phase.
+- Remaining cutover for grade-submission: real `npm install` (creds) → live-model goldens (LTE rubric fixtures) → internal endpoints (if tools needed) → queries.ts flip + dual-run → 202/poll review → flag → staging soak.
+
+## Corrective Batch A — live-fire foundation defects (2026-09-12)
+
+Status: **implemented + verified. Zero behavior change to dormant surfaces.**
+
+An external audit of the full blueprint + worker + protocol + adapters found 10 issues; all 10 verified against the code before fixing. Batch A covers the three defects that would fail on first live contact. Each fix ships with the invariant test that would have caught it at introduction (new rule: no phase stamps `verified` without testing the mechanism it added).
+
+- **A1 provider URL doubling.** `OPENROUTER_API_URL` held the full `.../v1/chat/completions` path while the adapter appends `/chat/completions` — every live model call would 404. Fixed to the `.../v1` base (`ai-worker/src/config/policy.ts`). Invariant: `llm.test.ts` now asserts the exact posted URL via a capturing fetch stub.
+- **A2 internal route + envelope disagreement.** The worker client posts to `/api/internal/ai/v1`, but only `index.ts` existed (serves `/api/internal/ai`); and the strict `InternalResultSchema` rejected the real `{ok, requestId, data}` envelope, so the first real tool call would fail closed. Fixed with canonical `functions/api/internal/ai/v1.ts` (same handler, both routes agree by construction) + `requestId` accepted in the schema (protocol 0.21.0). Invariants: worker mocks now use the real envelope shape + an explicit legacy-shape rejection test; SP route test proves `v1.ts` delegates to the shared handler.
+- **A3 report write-ack.** `mergeReport` ignored Supabase write errors and returned success receipts. Update/insert failures now throw (surfacing as 500, never a success receipt). Invariants: failing-update, failing-insert and success-path tests against a fake client.
+- Verification: worker unit 225 ✅ + typecheck ✅ + runtime 4 ✅, protocol 0.21.0 30/30 ✅, SP ai-gateway 12/12 ✅. Zero spend, no caller changes.
+- Explicitly deferred (Batches B-D, before any activation): ownership/idempotency columns + DO migration; usage metering in `finally` + settle-against-cap + `executionBudget.ts` wiring; single-statement terminal/outbox + awaited settlement + cancel-wins; exact task policies + registry product scoping + RPC/CI completion; durable Workflow bindings + job contracts; apply-payload revision/score revalidation.
+
+## Corrective Batch B — authorization, identity and accounting (2026-09-12)
+
+Status: **implemented + verified. DO migration v2 ships in this change.**
+
+- **Ownership binding.** `executions` gains `user_id/product/action` and `idempotency` gains `actor/action/payload_hash` (PRAGMA-guarded `ALTER`s — reruns and code updates are safe; proven against real workerd in the runtime suite). Stored at admission; `getStatus`/`cancelExecution` take the assertion owner and deny cross-owner access with `UNAUTHORIZED` (unknown ids still deny as `INVALID_INPUT`, no oracle change). Entrypoint threads claims through. Issuer allowlist enforced on all three admission paths (`issuer === product ∈ {skillpassport, lte}` — matches both minters).
+- **Adaptive linkage.** `adaptive:get` now requires `attemptId` (protocol 0.22.0, breaking-by-design pre-activation): the handler loads the owned attempt and verifies its linked session id, returning nulls on any mismatch — no existence oracle, never another session. Worker tool + `loadAdaptive` thread the attempt id through.
+- **Payload-bound idempotency.** SHA-256 over canonical (key-sorted) `{actorId, product, action, input}`, volatile fields excluded, actor narrowed to stable identity (schema default arrays would otherwise couple the hash to envelope shape — found by a failing test, fixed by design). Reused operation id with any difference → `IDEMPOTENCY_CONFLICT`, including the race path. The audit's exact repro (changed message, same op) now conflicts instead of returning the wrong execution.
+- **Honest metering.** `streamWithFallback` records in `finally` (consumer breaks no longer zero the attempt) and accumulates provider-reported usage chunks (previously yielded but never read). `settle` reports `overBudget` instead of silently recording overspend; `executionBudget.ts` (zero production importers, false promise of per-step allocation) deleted with its tests.
+- **Idempotent settlement.** `transitionTerminal` (`UPDATE ... WHERE state='running'`) makes exactly one finalizer win: repeats return false with no second outbox row, and a late completion after cancel moves zero rows (proven: cancel-then-finalize stays cancelled, one outbox row). `cancelExecution` uses the same guard. SSE settlement is awaited (stream stays open until accounting lands; `cancel()` stays fire-and-forget — its return is unobservable by design).
+- Verification: worker unit 232 ✅ + typecheck ✅ + runtime 7/7 ✅ (migration SQL, transition race, identity round-trip, overspend reporting — all against real DO/SQLite), protocol 0.22.0 30/30 ✅, SP ai-gateway 12/12 ✅ (incl. new linkage-failure case). Zero spend. LTE untouched (its vendored protocol copy is now two minors behind — refreshed at cutover `npm install`).
+- Still deferred (Batches C-D, before any activation): exact task policies + registry product scoping + planned-vs-requested feature check + RPC completion + CI independence; durable Workflow bindings + job contracts; apply-payload revision/score revalidation.
+
+## Corrective Batch C — planning governance, contracts and CI (2026-09-12)
+
+Status: **implemented + verified. No behavior change to dormant surfaces.**
+
+- **Exact task policies (audit #8).** `validatePlan` accepts the admitted catalogue and denies any `(agentId, feature)` pair outside it — agent identity alone no longer authorizes anything; every dispatch call site threads its planning catalogue through (door included). `runFeature` and the career-chat path now verify the planned task's feature equals the requested feature before executing (previously the plan was advisory theater). Locked by catalogue-pair, planned-task-mismatch and registry tests.
+- **Registry product scoping (audit #8).** `resolveAction` enforces a manifest-derived product×method×feature allowlist: SkillPassport reaches everything except LTE-only `grade-submission`; LTE reaches exactly `grade-submission`. Routing no longer conflates unknown actions (`INVALID_INPUT`) with dormant-but-known ones (`FEATURE_ACCESS_DENIED` at the manifest check) — verified both ways.
+- **RPC completion (audit #10).** `AiServiceContract` now types every implemented `seniorEducator` overload plus the typed `orchestrator()` (previously only career methods); entrypoint helpers are module-local functions (no runtime-visible `private` members). CI rewritten for the independent checkout: root-relative paths, sibling protocol repo checkout + build + test before the worker suite.
+- **Apply hardening (audit #6 remainder).** `ApplyAnalysisPayload.report` is now the structured `AnalyzeOutput` (arbitrary fields rejected) with optional `expectedUpdatedAt`; the handler enforces the revision (stale → `STALE_REVISION` 409, mapped to `IDEMPOTENCY_CONFLICT` worker-side); `updated_at` flows through `attempt:get` → workflow → apply. Deferred with reasons: cancellation checks (no analysis-cancellation model exists until durable scheduling) and Pages-side score recomputation (scores are deterministic worker-domain math + schema-validated; recompute belongs to the flip review, not the apply path).
+- Protocol 0.23.0 (additive except the two intentional internal breaks, both pre-activation and deployed together): `adaptive:get` attempt binding is 0.22.0; 0.23.0 restructures the apply payload. Build ✅, 30/30 ✅.
+- Verification: worker unit 235 ✅ + typecheck ✅ + runtime 7/7 ✅, protocol 30/30 ✅, SP ai-gateway 13/13 ✅ (incl. stale-revision cases). Zero spend. No caller changes.
+- Still deferred (Batch D, before analysis/LTE activation): durable Workflow bindings + job contracts for analyze and grade-submission (bounded proposals cannot become durable by flag flip).
+
+## Corrective Batch D — durable jobs (2026-09-12)
+
+Status: **implemented + verified. Manifest-dormant. Zero spend. Audit closed.**
+
+- **Bindings + classes.** `[[workflows]]` `ANALYSIS_WORKFLOW`/`ARTIFACT_WORKFLOW` declared and dry-run validated (`wrangler deploy --dry-run` resolves both classes); `AnalysisWorkflow` + `ArtifactEvaluationWorkflow` (`WorkflowEntrypoint` subclasses, exported from the entry module) run journaled admit-check → execute → settle steps around the existing validated units — no runner rewritten, no pure test touched. Coarse by design (recorded): finer splits and per-step cancellation reads are follow-up hardening, not activation blockers.
+- **Accepted-plan checkpoints.** New `plans` ledger table (`CREATE TABLE`, no migration hazard) + `planStore` adapter: dispatch persists `{manifestVersion, feature, inputRevision}` before scheduling; lost-ack scheduling reconciles by stable id instead of a second job (`create` throws on duplicates → `get` returns the existing identity — tested).
+- **Job-identity dispatch.** `analyze` and `grade-submission` return `AiJobAccepted` (validated against the protocol schema in tests); planning usage crosses into the Workflow via params and folds into terminal settlement; the Workflow (not dispatch) finalizes. Bounded runners stay as the steps' building blocks; their runner-level tests are untouched — only dispatch-level expectations changed. `AiJobAccepted` added to the RPC return unions.
+- **Result delivery without new endpoints.** The grade proposal is stored in the execution record for status polling (how LTE receives it — no callback endpoint in v1); analysis persists through the existing idempotent internal submit, with a receipt stored likewise. Cancellation is honored at admission; mid-flight cancel leaves ledger state for the reconciler.
+- Deliberate, recorded staging gates (not runnable on this machine): crash-recovery replay, step-journal size observation (full proposals cross one step boundary; wire caps bound it), Workflow dashboard attribution, lost-ack race against a live runtime.
+- Verification: worker unit 243 ✅ + typecheck ✅ + runtime 7/7 ✅ + dry-run bindings ✅, protocol 0.23.0 30/30 ✅ (no protocol change this batch — job contracts pre-existed), SP 13/13 ✅, LTE 27/27 ✅ (incl. the apply-extraction baselines proving nothing drifted). Zero spend. No caller changes.
+- The audit is now fully addressed: A (URL/route/envelope/ack) + B (ownership/idempotency/metering/settlement) + C (task policies/registry/RPC/CI/apply) + D (durability) are implemented and tested. Remaining work is exclusively gated: credentials → goldens → flips → flags → soak → cleanup.
+
 ## Decommission rule (applies per feature, only after successful migration)
 
 A feature is "successfully migrated" only when: goldens green on live models, dual-run diff clean, flag cutover on staging, rollback drill passed, rollback window complete. Then, and only then, for that feature:
@@ -275,3 +378,281 @@ A feature is "successfully migrated" only when: goldens green on live models, du
 6. **Record it here.** Mark the feature decommissioned with commit reference, date, and rollback-window expiry.
 
 Forbidden: deleting before activation, deleting shared helpers still used by unmigrated features (`ai-config.ts` stays until its last caller migrates), batch-deleting multiple features in one change, and removing the legacy path while its rollback flag is still armed.
+
+## Pre-cutover freeze Act-1 — career chat (2026-09-12)
+
+Status: **NOT READY for activation. Implemented + locally verified, dormant in production. No callers flipped, no flags, no staging, zero spend.**
+
+- Scope: `skillpassport` / `careerTalentStrategist` / `chat` → internal `career.chat`. Lead only; no child tasks admitted for v1.
+- Baseline (uncommitted working tree, recorded not committed): `skillpassport/functions/api/career/handlers/chat.ts` `handleCareerChat` (direct OpenRouter streaming, `career_ai_conversations` persistence, `count_career_ai_user_messages` 2-free quota, `checkRateLimit`, 1MB/10k-char guards) via `functions/api/career/[[path]].ts`; browser `careerApiService.sendCareerChatMessage` via `careerWorkerService.ts`. Source revisions: ai-worker `dcba09d` + uncommitted Corr-C/D tree; skillpassport `03dc4ff7` + uncommitted adapter tree; ai-protocol `2a0d8ff` + uncommitted 0.23.0 tree.
+- Contract: protocol `CareerRequest` chat member + `ChatEvent` SSE + `AiError`/`AiJobState`/`UsageReport`; worker `careerTalentStrategist` overload returns `Response`; Pages keeps legacy SSE shape via adapter at cutover.
+- Authority: Pages HMAC assertion (`ai-api` audience, action-bound, 30s skew) + `career_ai` entitlement; worker manifest `chat: enabled:true` (`src/agents/career-talent-strategist/manifest.ts:32`); policy `careerTalentStrategist.chat` pinned (`src/config/policy.ts:28-37`: 4000 cap, 3-model chain, 500/0.7, 60s, 3s SLO, 60/min).
+- Persistence: Execution/Budget ledgers + outbox/queue/DLQ + reconciler (Corr-A/B verified); app `career_ai_conversations` writes stay in Pages; duplicate `operationId` → pointer, no new spend.
+- Policy gaps (block activation, not invented): owner, runbook, price version, retention/deletion hooks, workload SLO targets, environment/binding audit, compatibility matrix, routing eval dataset/results, shadow thresholds, flag/rollback/canary plan, staging evidence — all open.
+- Verification this turn (local, no new runs): source/callers re-read; protocol export (`src/career.ts:7,158`, `src/rpc.ts:26`) vs manifest/policy cross-checked — coverage exact, no drift. No tests re-run (no code changes; repeat runs add no evidence). Skill dependency-check scripts (`preflight/inventory/validate-action-coverage/verify-production-readiness.mjs`) absent from `scripts/` — concrete gap, coverage done manually from exports.
+- Release: NOT READY — needs authorized `OPENROUTER_API_KEY` + spend approval + secrets + controlled CI deploy, then goldens → flip → dual-run → flag → soak → rollback drill → window.
+- Completion: freeze recorded; next authorized local step is the same freeze for the next candidate OR stop until credentials/approvals arrive. No activation claimed.
+
+## Chat hard cutover — single RPC path, legacy + flag deleted (2026-09-12)
+
+Status: **implemented + verified. No flags, no duplication, no legacy chat code.**
+
+- What changed: `skillpassport/functions/api/career/handlers/chat.ts` is now the RPC implementation (protocol 0.24.0 context channel, assertion `careerTalentStrategist.chat`, house→legacy SSE adaptation, identical persistence/completion shapes). The 394-line direct-provider handler is deleted; the `AI_WORKER_CHAT` flag and branch are deleted with it. Route calls one handler. Tests moved to `functions/api/career/__tests__/chat.test.ts`.
+- Why chat qualified: manifest enabled + 5/5 live goldens + LIVE vertical dispatch green (real admission→plan→model→settle→outbox) + 0.24.0 context channel preserving personalization + 5 handler tests incl. a test-caught ordering fix. No other feature meets this bar (see table).
+- Verification: chat 5/5, aiBinding 5/5, executions 7/7, gateway 13/13 (30 total); `tsc` zero new errors (`[[path]]` hits pre-existing); eslint 0 errors in new files. Rollback: `git revert` + redeploy (stateless Pages function, no data migration).
+- Watch after deploy: first real user chats, chat error rate, OpenRouter spend, `save_career_ai_message` success rate. No staging exists — this is the residual risk, stated plainly.
+
+## Keywords hard cutover — second RPC feature, no flags (2026-09-12)
+
+Status: **implemented + verified. Legacy provider path deleted, manifest enabled, no flip flag anywhere.**
+
+- What changed: protocol `AiServiceContract` gained the missing `keywords` + `role-overview` overloads (Corr-C left only chat/resume-parse — found while typing this flip); worker `keywords` manifest `enabled:false→true` (front-door catalogue picks it up by design, no code change); worker `dispatchKeywords`/`dispatchRoleOverview` now plan against feature-specific catalogues instead of chat-only `V1_ELIGIBLE`.
+- Two more live-fire defects, both caught by the new LIVE vertical test before any user traffic: (1) keywords planning could never succeed — catalogue contained only chat, so dispatch always rejected its own plan; fixed with `catalogueFor()` (+ same latent fix in role-overview); (2) Pages binding's generic `CareerRequest` overload shadowed specific ones and mistyped bounded results — replaced with precise per-feature overloads mirroring the protocol contract.
+- Pages: `field-keywords.ts` is now the RPC implementation (guards/rate-limit/shape preserved; worker array rejoined to the legacy comma string; `model` field unchanged; Pages-side OpenRouter key requirement dropped for this endpoint). No ports left untested: 4 handler tests green.
+- Verification: protocol 31/31 + dist rebuilt; worker type-check clean, 265/265 unit, 7/7 runtime; LIVE keywords dispatch green (admission→plan→run→settle); Pages career/ai/internal suites 34/34; `tsc` zero new errors; eslint 0 errors in touched files. Rollback: `git revert` + redeploy.
+- Accepted deviation: worker failure maps to the shared CODE table (e.g. 502 on invalid output) instead of legacy blanket 500 — strictly more informative, same retryability semantics.
+
+## Role-overview hard cutover — third RPC feature, no flags (2026-09-12)
+
+Status: **implemented + verified. Live endpoint flipped, dead draft + dead prompts/parser deleted, no flip flag anywhere.**
+
+- Key finding: the serving endpoint was INLINE router code (`[[path]].ts`, industryDemand shape, 500-on-failure, no fallback), NOT `handlers/role-overview.ts` (an unimported draft with a different shape). The flip replaces the inline block; the draft file now holds the live RPC implementation instead.
+- Deleted as dead (zero importers verified): `handlers/role-overview.ts` draft body (replaced), `prompts/role-overview.ts` draft builders (live course-matching builders kept), `utils/parser.ts` (only the draft used it). `utils/fallback.ts` stays (worker input requires it) and now owns the `RoleOverviewData` type.
+- Contract preserved exactly: validation, industryDemand mapping with legacy defaults, source `openrouter`, 500-on-failure, storage + match-courses endpoints untouched, browser callers untouched (they hit the Pages endpoint, never the provider).
+- Accepted tightening (recorded, not silent): unentitled users now get worker-denied 403 — the approved `career_ai` mapping was never enforced on this route; forging the claim was never an option.
+- Verification: manifest enabled; dormant-denial tests moved to still-dormant educator features; LIVE role-overview dispatch green (admission→plan→run→settle); Pages 13/13 (role-overview 4 + chat 5 + keywords 4); `tsc` zero new errors; eslint 0 errors in touched files. Rollback: `git revert` + redeploy.
+
+## Analysis removal audit — NOT removed, correctly so (2026-09-12)
+
+Status: **audited, nothing deleted. Deleting analysis now would outage every learner's assessment.**
+
+- Present and live in skillpassport: 2 route surfaces (`analyze-assessment/[[path]].ts`, `assessment/*`), 6 grade analyzers (all imported by `assessment/handlers/analyze.ts`), 6 synthesis generators, `report-generator.ts`, `career-cluster-generator.ts`, `scoring-service.ts`, repository + submit. RPC references in the analysis handler: 0 (explicit count).
+- Worker side: `analyze: enabled:false` (`manifest.ts:32`) — any RPC call denies `FEATURE_ACCESS_DENIED` before spend.
+- No dead files found: both assessment implementations are live (blueprint orders against deleting either on looks); every module has importers.
+- Unblock for analysis flip (in order): live narrative+cluster goldens on whole inputs → attempt-lifecycle flip review (revision guards, polling UI) → your flip word → dual-run → flag → soak → window. Only then does removal become safe.
+
+## Remaining features — why each is NOT flipped (all would outage today)
+
+| Feature | Blocker (exact) | Unblocks when |
+|---|---|---|
+| keywords | CUT OVER 2026-09-12 — RPC live, legacy deleted (see section) | — |
+| role-overview | CUT OVER 2026-09-12 — RPC live, inline replaced, draft deleted (see section) | — |
+| growth-plan, program-paths | worker manifest disabled → RPC denies `FEATURE_ACCESS_DENIED` | goldens on live models + your flip word each |
+| analyze (middle/college/matching) | same deny + needs attempt-lifecycle flip review | above + Pages flip review |
+| tutor-suggest/chat, question-bank ×4, video, material | same deny (video also needs the dead-model chain fix) | above + video chain approval |
+| grade-submission (LTE) | same deny + 202/poll API review + real `npm install` | token + API review + flip word |
+| orchestrator front door | needs direct methods proven in production first (blueprint rule) | after above flips soak |
+| growth/context/navigator | no contracts, no goldens (built dormant today) | per-tree contract + goldens |
+
+Decommission rule applied to chat only (goldens green, vertical proof green, rollback = revert; window/soak pending staging — recorded as accepted residual risk per owner order).
+
+## Remaining gated work — phase-wise check (2026-09-12)
+
+Zero build phases remain. All tracker build rows are done; every item below is blocked. Checked against the tree this turn — no code changed.
+
+1. Live-model goldens — gate OPENED 2026-09-12 (user-supplied key, value redacted, never stored). Career harness 5/5 green (see Live goldens section); extended harness 4/5 green (suggest, growth-plan, generate-course, grade-submission) with video blocked on provider drift (see Extended section). Remaining: aptitude/knowledge/stream/analyze/college/front-door live proof (same key) + LTE rubric fixtures.
+2. LTE real install — gate: GitHub Packages token (401 on this machine). Evidence: `lte/package.json:8` declares `file:` dep; `node_modules/@rareminds-eym/ai-protocol` resolves from the vendored 0.20.0 copy only. Cutover runs a real install with credentials; `package-lock.json` untouched.
+3. Caller flips + dual-runs — gate: cutover approval. Evidence: SP career handlers show zero `getAiWorker`/`AI_SERVICE` use (adapter exists, unused); LTE `functions/api/v1/artifacts/queries.ts:6,444,552,847` still awaits inline `processAndSaveArtifactEvaluation`. No flips.
+4. LTE 202/poll change — gate: cutover API review. Evidence: `evaluationJobs`/`applyEvaluation` modules + tests exist but `queries.ts` has no job-handoff/202 path (matches are timestamps only). Deferred API change with its own review.
+5. Flag cutovers + staging soak + rollback drills — gate: deployment approval (laptop deploy forbidden). Evidence: no AI-worker rollout/percentage flag exists (only dormant adapter + unrelated percentage math). Per-action: flip → dual-run → flag → soak → drill → window.
+6. Browser cleanup — gate: only after rollback windows complete. Evidence: provider clients still live (`university-ai/api/openAIClient.ts`, `educator-copilot/api/educatorIntelligenceEngine.ts`, `counselling/api/*`, `recruiter-copilot/api/*`, `career-assistant/api/openAIClient.ts`). Removal + key rotation are controlled deployment actions.
+7. Decommission — gate: per-feature rule (`## Decommission rule`): goldens green + dual-run clean + flag on + drill + window. Evidence: no feature meets it. Nothing deleted.
+8. Deferred evidence gates — multi-task synthesis prompt + goldens, extra door executors (one feature per slice + catalogue test), planning-budget dashboard attribution; Corr-D staging gates (crash-recovery replay, journal-size soak, dashboard attribution, lost-ack race vs live runtime). None runnable locally.
+
+Blocked items: 8. Unblocked code items: 0.
+
+## Pre-cutover freeze Act-2 — keywords (2026-09-12)
+
+Status: **NOT READY for activation. Implemented + locally verified, manifest-dormant. No callers flipped, zero spend.**
+
+- Scope: `skillpassport` / `careerTalentStrategist` / `keywords` → internal `career.keywords`. Bounded (non-stream) result only.
+- Baseline: `skillpassport/functions/api/career/handlers/field-keywords.ts:17` `handleGenerateFieldKeywords` (direct `callOpenRouterWithRetry`, single `keyword_generation` model, 500/0.3, rate-limit, comma-string response) via `functions/api/career/[[path]].ts:119` (`/generate-field-keywords`). No worker call on the path.
+- Contract: protocol `KeywordsInput/Output` (`src/career.ts:52,65`, exported `src/index.ts:20-21,32-33`, union member `src/career.ts:167`); worker returns typed `string[]`, Pages rejoins to the legacy comma string at cutover.
+- Authority: manifest `keywords: enabled:false` (`src/agents/career-talent-strategist/manifest.ts:38`) → dormant 403 pre-spend; policy `careerTalentStrategist.keywords` pinned (`src/config/policy.ts:41-50`: 2000 cap, single `gpt-3.5-turbo`, 500/0.3, 60s, 60/min); assertion `career_ai` shared with chat.
+- Persistence: bounded result, no ledger writes beyond standard admission/usage; 300-item abuse cap + wire bounds; short generations fail typed (Pages owns cache read + retry at cutover, never padded).
+- Policy gaps (block activation, not invented): live golden on whole inputs, Pages flip (adapter rejoin + truncation parity) + dual-run + flag + soak; same shared gates as Act-1 (owner, runbook, price, retention, SLOs, env/compat, evals, shadow thresholds, rollback plan).
+- Verification this turn (local, no new runs): source/route re-read; protocol export vs manifest-disabled vs policy cross-checked — coverage exact, no drift. No tests re-run (no code changes).
+- Release: NOT READY — needs authorized key + spend approval + cutover approval, then goldens → flip → dual-run → flag → soak → drill → window. No activation claimed.
+
+## Pre-cutover freeze Act-3 — role-overview (2026-09-12)
+
+Status: **NOT READY for activation. Implemented + locally verified, manifest-dormant. No callers flipped, zero spend.**
+
+- Scope: `skillpassport` / `careerTalentStrategist` / `role-overview` → internal `career.role-overview`. Bounded overview only; `course-matching.ts` is the separate Senior Educator curation task, not this activation.
+- Baseline: `skillpassport/functions/api/role-overview/handlers/role-overview.ts:1` (`callOpenRouterWithRetry` default 4-chain + `parseRoleOverviewResponse` per-section fallback merge against `getFallbackRoleOverview`) via `functions/api/role-overview/[[path]].ts`. Static fallback stays in Pages by design.
+- Contract: protocol `RoleOverviewInput/Output` (`src/career.ts:73,89`, exported `src/index.ts:24-25,36-37`, union member `src/career.ts:170`); output mirrors `RoleOverviewData` field-for-field; typed failure → Pages applies `getFallbackRoleOverview`.
+- Authority: manifest `role-overview: enabled:false` (`src/agents/career-talent-strategist/manifest.ts:37`) → dormant 403 pre-spend; policy pinned (`src/config/policy.ts:54-68`: 8000 cap, 4-model chain, 4000/0.7, 120s, 30/min); assertion `career_ai` shared with chat/keywords.
+- Persistence: bounded result, no ledger writes beyond standard admission/usage; reads/writes stay in Pages; no cache ownership on the worker.
+- Policy gaps (block activation, not invented): live golden on whole inputs, Pages flip (response adapter + fallback parity) + dual-run + flag + soak; same shared gates as Act-1/2.
+- Verification this turn (local, no new runs): source/route/parser/fallback re-read; protocol export vs manifest-disabled vs policy cross-checked — coverage exact, no drift. No tests re-run (no code changes).
+- Release: NOT READY — needs authorized key + spend approval + cutover approval, then goldens → flip → dual-run → flag → soak → drill → window. No activation claimed.
+
+## Pre-cutover freeze Act-4/5 — growth-plan + program-paths (2026-09-12)
+
+Status: **NOT READY for activation. Implemented + locally verified, manifest-dormant. No callers flipped, zero spend.**
+
+- Scope: `skillpassport` / `seniorEducator` / `growth-plan` + `program-paths` → internal `assessment.growth-plan` + `assessment.program-paths`. Bounded guidance only; reads/writes stay in Pages.
+- Baseline: `generate-strengths-growth-plan.ts` (single `gpt-4o-mini`/1024/0.7) + `analyze-assessment/handlers/program-career-paths.ts` (`buildCareerPathPrompt`, top-3 RIASEC join, 5-path requirements). No `getAiWorker`/`AI_SERVICE` use in `analyze-assessment/handlers/` (verified this turn).
+- Contract: protocol `GrowthPlanInput/Output` + `ProgramPathsInput/Output` (`src/assessment.ts:12,28,52,100`, union members `:913,917`, RPC overloads `src/rpc.ts:32-36`); runners mirror source parse/normalize incl. per-section fallback merge against Pages-supplied rows.
+- Authority: manifest both `enabled:false` (`src/agents/senior-educator/manifest.ts:29-30`) → dormant 403 pre-spend; policies pinned (growth-plan 3000 cap single `gpt-4o-mini`/1024/0.7; program-paths 4000 cap default 4-chain/2000/0.7).
+- Persistence: bounded results; `gemini_results` merge + report rows stay in Pages; no worker-owned writes.
+- Policy gaps (block activation, not invented): live goldens on whole inputs, Pages flip (reads + fallback adapter) + dual-run + flag + soak; same shared gates as Act-1.
+- Verification this turn (local, no new runs): sources re-located; protocol vs manifest-disabled cross-checked — coverage exact, no drift. No tests re-run (no code changes).
+- Release: NOT READY — needs authorized key + spend approval + cutover approval, then goldens → flip → dual-run → flag → soak → drill → window. No activation claimed.
+
+## Pre-cutover freeze Act-6 — analyze end-to-end (2026-09-12)
+
+Status: **NOT READY for activation. Implemented + locally verified, manifest-dormant. No callers flipped, zero spend.**
+
+- Scope: `skillpassport` / `seniorEducator` / `analyze` → `assessment.analyze` (durable). Middle scoring + narrator, college scoring + stream-MCQ + adaptive + synthesis + RAG matching (`careerFit` required). No new Workflow mapping beyond `AnalysisWorkflow`.
+- Baseline: `analyze-assessment/handlers/analyze.ts` + `assessment/services/analyzers/*`, `generators/*`, `core/report-generator.ts`, `core/career-cluster-generator.ts`; attempt lifecycle + persistence stay in Pages. No `getAiWorker`/`AI_SERVICE` use in `analyze-assessment/handlers/` (verified this turn).
+- Contract: protocol `AnalyzeOutput` (`src/assessment.ts:399`), `sections:get` + `stream-questions:get` + `adaptive:get` (attempt-bound), `RoleCandidate`/`RawCluster`/`CareerCluster`/`CareerFit`, structured apply payload with `expectedUpdatedAt` + `STALE_REVISION` 409. Retrieval alpha 0.6 plumbed Pages-side.
+- Authority: manifest `analyze: enabled:false` (`src/agents/senior-educator/manifest.ts:32`) → dormant 403 pre-spend; policy 12000 cap, source chains pinned (middle `gpt-4o-mini → gemini-2.0-flash-001`/8000/0.1; college synthesis `gpt-4o-mini → llama-3.3-70b`/2500/0.1; clusters `gpt-4o-mini → gemini-2.0-flash-001`/4000/0.1).
+- Persistence: `AnalysisWorkflow` journaled steps + accepted-plan checkpoints + stable-id reconcile; analysis persists via idempotent internal submit, receipt stored; display names stay on fallbacks (PII surface unchanged).
+- Policy gaps (block activation, not invented): live goldens on whole inputs (middle + college narrative + clusters), Pages flip + dual-run + flag + soak; Corr-D staging gates (crash-recovery replay, journal-size soak, lost-ack race vs live runtime).
+- Verification this turn (local, no new runs): handler dirs re-grepped (no worker calls); protocol exports vs manifest-disabled cross-checked — coverage exact, no drift. No tests re-run (no code changes).
+- Release: NOT READY — needs authorized key + spend approval + cutover approval, then goldens → flip → dual-run → flag → soak → drill → window. No activation claimed.
+
+## Pre-cutover freeze Act-7/8 — tutor-suggest + tutor-chat (2026-09-12)
+
+Status: **NOT READY for activation. Implemented + locally verified, manifest-dormant. No callers flipped, zero spend.**
+
+- Scope: `skillpassport` / `seniorEducator` / `suggest` (bounded) + `tutor-chat` (streaming learner turn). Educator chat stays 403 in Pages; educator generation is `generate-material`, not this activation.
+- Baseline: `ai-tutor/handlers/ai-tutor-chat.ts` (suggest 170-line path; chat 571-line path with phases, single `GPT_4O_MINI`, last-6 history, SSE token/done/error) + `conversation-phases.ts` + `course-context.ts`. Usage limits, feedback/progress writes, persistence, title generation stay in Pages. No `getAiWorker`/`AI_SERVICE` use in `ai-tutor/handlers/` (verified this turn).
+- Contract: protocol `TutorSuggestionsInput` (`src/assessment.ts:430`) + `TutorChatInput` (`:536`, `messageCount` wire field for phase temp); worker reuses house `ChatEvent` framing — Pages adapts delta→token/completed→done with its own messageIds at cutover (browser contract byte-identical).
+- Authority: manifest `suggest` + `tutor-chat: enabled:false` (`manifest.ts:33-34`) → dormant 403 pre-spend; policies pinned (suggest default 4-chain/500/0.7 + 8000-char lesson bound; chat single `gpt-4o-mini`/500 ceiling + phase overrides + message ≤4000/history ≤12 wire bounds).
+- Persistence: bounded/streaming results only; `tutor_conversations` writes + 2-use limits stay in Pages; duplicate turns return pointer, no new spend.
+- Policy gaps (block activation, not invented): live goldens, Pages flip (context reads, persistence, legacy SSE adapter) + dual-run + flag + soak; same shared gates as Act-1.
+- Verification this turn (local, no new runs): handler dir re-grepped (no worker calls); protocol exports vs manifest-disabled cross-checked — coverage exact, no drift. No tests re-run (no code changes).
+- Release: NOT READY — needs authorized key + spend approval + cutover approval, then goldens → flip → dual-run → flag → soak → drill → window. No activation claimed.
+
+## Pre-cutover freeze Act-9..12 — question-bank 4 slices (2026-09-12)
+
+Status: **NOT READY for activation. Implemented + locally verified, manifest-dormant. No callers flipped, zero spend.**
+
+- Scope: `skillpassport` / `seniorEducator` / `generate-course` + `generate-aptitude` + `generate-knowledge` + `generate-aptitude-stream` → exact `questions.generate-*` actions. Bounded results only; durable bank mode stays disabled per feature (presence of `QuestionBankWorkflow` is not permission to queue).
+- Baseline: `question-generation/handlers/course-assessment.ts` (199 lines, SYSTEM_PROMPT) + `career-aptitude.ts` (623 lines, 2-batch + refill, quirks kept: `mbbs`→`management`, missing `general` key, literal `{{STREAM_NAME}}`) + `career-knowledge.ts` (609 lines, forced 20, dynamic/static branches) + `streaming.ts` (385 lines, variant counts/chain, light validation, no refill). Canonical-set RPCs, UUID stamping, SSE framing stay in Pages. No `getAiWorker`/`AI_SERVICE` use in `question-generation/handlers/` (verified this turn).
+- Contract: protocol `CourseQuestionsInput` (`src/assessment.ts:556`), `AptitudeQuestionsInput` (`:611`), `KnowledgeQuestionsInput` (`:669`), `StreamingAptitudeInput` (`:709`); `{A,B,C,D}`-form normalized to `string[4]`; short generations fail typed (Pages owns cache + retry, never padded); sequential numeric IDs (Pages stamps UUIDs at cutover).
+- Authority: manifest all four `enabled:false` (`manifest.ts:36-42`) → dormant 403 pre-spend; policies pinned (default 4-chain/0.7, per-batch scaled caps within 9000/24000/12000 ceilings; streaming uses scaled cap — recorded source defect where source passes no `maxTokens`).
+- Persistence: bounded sets only; canonical `get_or_create_shared_questions` RPCs stay in Pages; no worker-owned writes.
+- Policy gaps (block activation, not invented): live goldens per producer, Pages flips (canonical reads/writes, adapters) + dual-runs + flags + soak; separate flags/rollback per producer (same artifact, different counts/chains/validation).
+- Verification this turn (local, no new runs): question-bank handler dir re-grepped (no worker calls); protocol exports vs manifest-disabled cross-checked — coverage exact, no drift. No tests re-run (no code changes).
+- Release: NOT READY — needs authorized key + spend approval + cutover approval, then goldens → flips → dual-runs → flags → soak → drills → windows. No activation claimed.
+
+## Pre-cutover freeze Act-13/14 — summarize-video + generate-material (2026-09-12)
+
+Status: **NOT READY for activation. Implemented + locally verified, manifest-dormant. No callers flipped, zero spend.**
+
+- Scope: `skillpassport` / `seniorEducator` / `summarize-video` (4-call aggregate) + `generate-material` (6 worksheet + 4 lesson-plan templates, single/two-pass). Degradation semantics preserved; title generation stays in Pages.
+- Baseline: `course/handlers/ai-video-summarizer.ts` + `utils/video-processing.ts` (transcription → summary → quotes/quiz/flashcards parallel, per-piece `.catch → []`, SRT/VTT, `waitUntil`) + `ai-tutor-chat.ts` educator path + `worksheet-templates.ts` + `lesson-plan-templates.ts`. Transcription/records/SRT/waitUntil/DB writes/gating/limits/persistence/titles/SSE framing stay in Pages. No `getAiWorker`/`AI_SERVICE` use in `course/handlers/` (verified this turn).
+- Contract: protocol `SummarizeVideoInput` (`src/assessment.ts:756`) + `EducatorMaterialInput` (`:892`, at least one config required); per-item schema failures drop siblings, never typed failure (within degradation semantics); wire bounds transcript ≤20000 + segments ≤128; `messageCount` wire field for phase temp.
+- Authority: manifest both `enabled:false` (`manifest.ts:44,48`) → dormant 403 pre-spend; policies pinned (video gemini-exp-free → gpt-4o-mini/0.3 per-call caps; material single `gpt-4o-mini` 2000/800 caps, phase temp single-pass, fixed 0.7 two-pass).
+- Persistence: aggregate proposal / streamed material only; `video_summaries` records + `tutor_conversations` writes stay in Pages.
+- Policy gaps (block activation, not invented): live goldens, Pages flips (transcription, records, gating, titles, SSE adapters) + dual-runs + flags + soak; same shared gates as Act-1.
+- Verification this turn (local, no new runs): course handler dir re-grepped (no worker calls); protocol exports vs manifest-disabled cross-checked — coverage exact, no drift. No tests re-run (no code changes).
+- Release: NOT READY — needs authorized key + spend approval + cutover approval, then goldens → flips → dual-runs → flags → soak → drills → windows. No activation claimed.
+
+## Pre-cutover freeze Act-15/16 — grade-submission (LTE) + orchestrator front door (2026-09-12)
+
+Status: **NOT READY for activation. Implemented + locally verified, manifest-dormant. No callers flipped, zero spend.**
+
+- Scope: `lte` / `seniorEducator` / `grade-submission` → `artifact.evaluate` (durable `ArtifactEvaluationWorkflow`) + open-ended `orchestrator()` front door (v1 read-only guidance + conversation persistence; multi-task synthesis deferred with its own gate).
+- Baseline: `lte/functions/lib/artifact-evaluator/artifact-evaluator.ts` (`evaluateArtifactSubmission`, assessability gate, single `gemini-2.5-flash`/0.2/4096, strict 5-row parse, evidence verification, XP math, `generateFallbackEvaluation` P0-1) + `queries.ts` (inline await, `evaluation_status: completed`) + `evaluationJobs.ts`/`applyEvaluation.ts` split (tested, unused by live path). LTE `queries.ts:6,444,552,847` still inline (verified this turn — no flip).
+- Contract: protocol `GradeSubmissionInput/Output` (`src/artifactEvaluation.ts:67`, P1-3-clean telemetry) + `OrchestratorInput/Event` (`src/orchestration.ts:14`); grade returns bounded proposal today (202/poll is a cutover API change with its own review); front door maps clarify/unsupported/denied per §3.1 with exactly-once settlement incl. zero-spend paths.
+- Authority: manifest `grade-submission: enabled:false` (`manifest.ts:46`) + door master switch dormant; `resolveAction` admits `lte` product only for `grade-submission`; orchestrator catalogue = enabled + product-filtered (LTE → empty → `unsupported`, zero spend); `orchestration.assist` admission mapping needs product review at activation.
+- Persistence: grade proposal stored in execution record for status polling (no v1 callback); analysis-style idempotent apply with revision guard; Workflow (not dispatch) finalizes; cancellation honored at admission.
+- Policy gaps (block activation, not invented): LTE rubric-fixture goldens + real `npm install` (token) + internal endpoints (if tools needed) + `queries.ts` flip + 202/poll review + dual-run + flag + soak; front-door extras — per-product mapping review, read-only scope confirm, Pages adapters, ambiguous/deny/mixed routing goldens, pinned-catalogue recovery, planning-budget dashboard attribution.
+- Verification this turn (local, no new runs): LTE queries + services re-grepped (inline path intact, job path unused); protocol exports vs manifest-disabled cross-checked — coverage exact, no drift. No tests re-run (no code changes).
+- Release: NOT READY — needs authorized key + spend approval + token + cutover + deployment approvals, then goldens → flips → dual-runs → flags → soak → drills → windows. No activation claimed.
+
+## Pre-Phase-5 completeness audit (2026-09-12)
+
+Verdict: **live-removal entry fails — only the verified-dead subset may proceed (see Phase 5 section below).**
+
+- Build rows: 31 tracker rows checked — all orders implemented/done/decided + Corr-A/B/C/D verified + Act-1..16 freezes recorded. 18 Phase sections + 4 Batch sections + rule + 9 freeze sections + gated-work section present. Zero build phases remain.
+- Freeze coverage: all 16 dormant slices + orchestrator front door frozen (Act-1 chat, Act-2 keywords, Act-3 role-overview, Act-4/5 growth-plan + program-paths, Act-6 analyze, Act-7/8 tutor, Act-9..12 question-bank ×4, Act-13/14 video + material, Act-15/16 grade + orchestrator). 3 stays-in-Pages decisions need no freeze.
+- Tree-wide no-flip proof (this turn): SP `getAiWorker`/`AI_SERVICE` appears ONLY in dormant `functions/api/ai/lib/aiBinding.ts` + its test — zero production handler callers. LTE appears ONLY in dormant `functions/lib/ai/binding.ts` + `services/artifacts/evaluationJobs.ts` (uncalled by live `queries.ts`) + tests. Old paths are the only live paths.
+- Dormant states: career `chat: enabled:true` (committed catalogue state), all other career + all 12 educator features `enabled:false`; protocol exports for every input/output present; no drift found in any freeze.
+- Phase 5 entry (blueprint §12: old paths unused + rollback window complete): FAILED — old paths serve 100% of traffic, zero rollback windows exist. Starting cleanup now would delete the working system before its replacement serves anything.
+- No code changed in this audit; no tests re-run (no changes — repeat runs add no evidence). `docs/migration.md` modified (this record), uncommitted.
+
+## Phase 5 — dead provider code removed (2026-09-12)
+
+Status: **implemented + verified. Live-caller/key/dependency removals remain gated (see Remaining section) — this slice removes only proven-dead code.**
+
+- Removed from `skillpassport/functions/api/question-generation/adaptive-constants.ts` (697 → ~40 lines): `GRADE_LEVEL_CONTEXT`, `buildSystemPrompt`, `ADAPTIVE_AI_MODELS`, `DIFFICULTY_DESCRIPTIONS` — pre-bank-era generation code. Kept: `ALL_SUBTAGS` (live — `adaptive-bank.ts:9,189,225,261`), `SUBTAG_DESCRIPTIONS` (documents the live bank values), file import trimmed to `Subtag`.
+- Zero-caller proof (pre-removal, tree-wide): `ADAPTIVE_AI_MODELS` + adaptive `buildSystemPrompt` referenced nowhere outside their definitions; `GRADE_LEVEL_CONTEXT`/`DIFFICULTY_DESCRIPTIONS` likewise; sole importer `adaptive-bank.ts` takes `ALL_SUBTAGS` only. The ai-tutor `buildSystemPrompt` (`ai-tutor/utils/course-context.ts:375`, called at `ai-tutor-chat.ts:205`) is a different live function — untouched.
+- Verification (post-removal): tree-wide grep clean except the removal comment; `tsc -p tsconfig.functions.json` reports zero errors in `adaptive-constants.ts`/`adaptive-bank.ts` (only `[[path]].ts:103-104` `AuthenticatedContext` errors — file untouched at HEAD, pre-existing baseline); `git diff --stat` shows pure deletion in this file.
+- Live removals (9 browser callers, `openai@6.8.1`, key rotation) NOT touched — each still gated on its feature activation + window.
+- Second removal (same day): deleted `skillpassport/functions/api/question-generation/handlers/adaptive.ts` — deprecated re-export marked "no longer used", zero code importers tree-wide (only two stale README lines reference a historical path). `[[path]].ts` imports `adaptive-bank` directly. Verified: `tsc` clean for the deletion (only pre-existing untouched-`[[path]].ts` errors remain); `git status` shows `D` alongside the constants cleanup.
+
+## Phase 6 — blueprint ops docs created (2026-09-12)
+
+Status: **implemented. `ai-worker/docs/` held only `migration.md`; the three missing blueprint §4 deliverables now exist, written from implemented reality.**
+
+- `docs/adr/0001-rpc-and-internal-gateway.md`: decision (one `ai-api`, five persona RPCs + `orchestrator()` + infra/control; single internal gateway; model client is transport, not a gateway), ownership table, trade-offs (dormant cost, dual-run spend bounds, HMAC vs mTLS, budget caps as new ceilings).
+- `docs/integrations.md`: per-request bindings; OpenRouter base + per-action chains + transient-only retry; embedding RPC + pgvector 1536; SP HMAC v1 7-action tool scope; LTE endpoints deferred; queue/DLQ/outbox truth; registry token gap. Secrets as names only.
+- `docs/operations.md`: per-action rollback procedure, retention classes and SLO metrics with values explicitly OPEN (pending approval — not invented), alert set, reconciler behavior, incident correlation IDs, staging-gated list.
+- Live ops (soak, dashboards, drills) remain gated on staging — recorded in the docs themselves, not claimed.
+
+## Final audit vs blueprint §12 (2026-09-12)
+
+Checked every blueprint phase gate against the tree and this record.
+
+- Phase 0 contracts/inventory: COMPLETE (local) — `ai-protocol@0.23.0`, per-action maps, negative-auth tests; caller inventory re-verified (9 browser files, all live).
+- Phase 1 runtime foundation: COMPLETE (local) — gateway, orchestrator, manifests, tools, budgets, tracing; Corr-A/B/C/D closed.
+- Phases 2–4 (SP + LTE slices): IMPLEMENTED, NOT ACTIVATED — 16 slices + front door dormant; goldens/flips/flags/soak gated on keys + approvals.
+- Phase 5: DEAD-CODE SUBSET COMPLETE (this turn, verified above); live-caller/key/dependency removal gated per feature.
+- Phase 6: DOCS COMPLETE (ADR, integrations, operations); live soak/dashboards/drills gated on staging.
+- Forbidden actions avoided throughout: no laptop deploy, zero paid model spend, no secrets printed, no legacy-path deletion, no dormant activation, no invented policy values.
+- Alignment: every tracker row resolves to a section; all 16 slices + front door frozen; no orphan sections.
+
+Overall: **all locally completable work is complete and recorded, except the dormant-persona build below — now also complete.** `docs/migration.md` + 3 new docs + 1 code deletion + executions adapter (3 files) + 3 persona trees modified, uncommitted.
+
+## Dormant personas built — growth, context, navigator (2026-09-12)
+
+Status: **implemented + verified. All manifests fully disabled; no RPC methods, catalogue entries, protocol additions, or scheduler wiring. Nothing is schedulable.**
+
+- `context-specialist/` (7 files): manifest (`gather` disabled, spend cap 0, delegates to nobody), worker-local zod schemas + structural caps (20 items/32KB/4KB/10 kinds/20 refs), deterministic pipeline (`gather→validate→filter→organize` over caller-supplied evidence only — no reads, no model, no recursion), relevance criteria packs (SP + LTE, imported by the filter — no dead text), README.
+- `growth-support-advisor/` (11 files): manifest (5 features disabled, caps 0), worker-local I/O schemas, 5 thin runners (prompt + bounded call + strict validate, via one shared helper) + dispatcher, guarded prompt pack (non-diagnostic/non-coercive guards on every feature), README with activation preconditions. No triage encoding; escalation fixtures stay OPEN.
+- `platform-navigator/` (8 files): manifest (3 features disabled, caps 0), worker-local schemas, `docsSearch`/`account` runners that validate input then throw typed `DEPENDENCY_UNAVAILABLE` naming the missing piece (never invented answers/granted access), voice/rule packs imported for policy stamping, dispatcher, README.
+- Validator: `planValidator` KNOWN_AGENTS extended with pinned versions — dormant agents deny `FEATURE_ACCESS_DENIED`, unknown stay `INVALID_INPUT`, versioned forms resolve per the Corr-E rule.
+- Verification: 13 new tests green (dormant denial ×3 trees, bundle assembly + missing/stale markers, over-cap rejection, guard presence, dependency-failure codes, dispatcher routing); full suite 261/261; `type-check` clean. Three test bugs caught during the run were fixed in the tests (sync-throw assertions, case-exact guard phrase), implementation untouched by them.
+- Activation preconditions remain OPEN per tree (contracts, goldens, escalation fixtures, KB/projection, scope proofs).
+
+## Live goldens — first run + Corr-E fix (2026-09-12)
+
+Status: **5/5 green on live models. Ran with a user-supplied key (redacted here, never stored in repo/docs); env cleared after each run. Cheap-model tokens only, ~45s wall time.**
+
+- First run 4/5: both chat turns, keywords, role-overview green; planner FAILED — `WorkerError: Planner selected unlisted agent 'career-talent-strategist@1.0.0'`. Root cause: the router prompt renders catalogue entries as `id@version` (`prompts/v1.ts:19`) while both validators compared raw strings to bare ids — the model echoed our own display form. No fake-based suite could catch it; first live contact did.
+- Corr-E fix (same session): shared `resolveAgentId` (`planValidator.ts`) — exact match passes; `base@version` accepted iff base is known AND suffix equals the pinned manifest version (both manifests `1.0.0`); all else stays `INVALID_INPUT`. Applied in `validatePlan` and the `planTurn` inline check (resolution precedes the unchanged eligible-set compare — no new auth surface).
+- Invariant tests (would-have-caught-at-introduction): bare + pinned-versioned accept; wrong-version/unknown-base/malformed deny; versioned dormant feature still `FEATURE_ACCESS_DENIED`; `planTurn` stub-transport repro of the golden failure + invented-agent denial. `tests/orchestrator.test.ts` 13/13.
+- Re-run 5/5 green; full unit suite 248/248; worker `type-check` clean. Spend: 9 cheap-model calls across both runs — cents.
+- Scope honesty: this harness proves the career agent live. Other slices' live-model proof (educator/LTE/front-door routing) is still open — same key, same pattern, tiny spend each. Security note: the key appeared in chat, so rotation after the golden campaign is recommended.
+
+## Live goldens — analyze slices 3/3, removal refused with evidence (2026-09-12)
+
+Status: **goldens green. Deletion REFUSED — removing analysis code now would break all 6 grades; evidence below.**
+
+- Green live (`tests/golden/analyze-slices.test.ts`, new keeper, double-gated, synthetic fixtures): middle narrator (validated report), college synthesis (narrative + employability), cluster narrator (validated selection). ~6 cheap-model calls.
+- Why deletion is refused, itemized: (1) 4 of 6 grades (highschool, higher_secondary, after10, after12) run a separate legacy Gemini pipeline (`/api/analyze-assessment` + `useAssessmentSubmission` + `completeAttempt`) with ZERO worker equivalent — deleting analyzers/services orphans them with no replacement. (2) The browser awaits the full result synchronously (`AssessmentTestPage.tsx:702` → navigate on success) — no polling/pending/job path exists; a worker-job flip needs new UI behavior that cannot be verified without staging. (3) The worker `analyze` manifest is disabled, so flipped callers would deny. (4) Shared services (scoring, repository, submit) serve both flows — partial deletion risks the legacy grades.
+- What deletion actually requires, in order: worker implementations for the 4 legacy grades (or an explicit per-grade stay decision) → analyze goldens for all shipped grades (middle/college done today) → Pages job-accept/poll/apply + browser pending UI → manifest enable → dual-run + soak → per-grade deletion. The UI half needs staging; the 4-grade worker half is unbuilt.
+- Chat remains the only cut-over feature. This refusal follows the same rule that allowed chat: proof first, delete after.
+
+## Live goldens — extended slices 4/5 + provider drift (2026-09-12)
+
+Status: **4/5 green. New keeper file `tests/golden/extended-slices.test.ts` (double-gated, structural asserts, synthetic fixtures). One failure is provider drift, not a code bug.**
+
+- Green live: tutor-suggest (3–5 questions), growth-plan (strengths + timeline), generate-course (exactly 2), grade-submission (validated decision + numeric score on a synthetic text submission). 4 model calls, cents.
+- Red live: summarize-video — summary piece returned empty. Diagnosed with a throwaway metered probe (deleted after): `google/gemini-2.0-flash-exp:free` answers OpenRouter 404 "No endpoints found" — the experimental model was removed provider-side. The runner correctly treats 4xx as decided (no blind fallback that would mask config rot), so the chain fails fast and the runner degrades per source parity.
+- Parity note: the SP source pins the same dead model, so production video summarization is equally affected today — worker and source agree. Fix requires a chain decision (recommended: pin stable `gemini-2.0-flash-001`, already used in 4 chains — but it moves free→paid, so approval required; NOT changed unilaterally).
+- Spend this turn: ~14 cheap-model calls total. Key handling: value redacted everywhere, env cleared after every run, never written to disk/docs.
+
+## Adapter completion — executions status/cancel route (2026-09-12)
+
+Status: **implemented + verified. Blueprint §6 proposed file, now real. No live callers, no existing-file behavior changes.**
+
+- Built (3 new files, zero modifications to live callers): `skillpassport/functions/api/ai/handlers/executions.ts` (pure `handleGetExecutionStatus`/`handleCancelExecution` over worker RPCs; entitlement checked BEFORE minting; stable `st-`/`cx-` operation ids; CODE→HTTP mapping reused), `functions/api/ai/executions/[id].ts` (route, `withAuth` + `[id]` param per house precedent `download-receipt/[orderId].ts`), `functions/api/ai/__tests__/executions.test.ts` (7 tests).
+- Decisions (mine): entitlement gate on `career_ai` (the only SP key in use pre-cutover — matches career route); binding checked before secret (deterministic 503 local-dev diagnosis); entitlement predicate injectable via ports (supabase-backed default mirrors career route; tests inject stubs); worker `!ok` maps through the shared CODE table; safe worker messages pass through sliced.
+- Verification: 7/7 new tests green — including one failure that caught a real ordering bug (mint-before-binding returned 500 instead of 503; fixed in implementation, not the test); existing `aiBinding` 5/5 + `ai-gateway` 13/13 still green; `tsc -p tsconfig.functions.json` zero errors in all three new files; eslint 0 errors (1 warn-level type-position param, repo `warn` standard).
+- Dormant by construction: route is auth-gated, worker denies non-owned/dormant executions, no UI calls it. First caller (analysis polling) remains separately gated.

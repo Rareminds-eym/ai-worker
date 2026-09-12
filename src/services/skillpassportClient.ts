@@ -87,6 +87,7 @@ export async function callInternalAi<T = unknown>(
       if (res.status === 401) throw new WorkerError("UNAUTHORIZED", "Internal gateway denied credentials");
       if (res.status === 403) throw new WorkerError("UNAUTHORIZED", "Internal gateway denied scope");
       if (res.status === 404) throw new WorkerError("INVALID_INPUT", "Internal gateway has no such action");
+      if (res.status === 409) throw new WorkerError("IDEMPOTENCY_CONFLICT", "Internal gateway revision conflict");
       throw new WorkerError("DEPENDENCY_UNAVAILABLE", `Internal gateway error (status ${res.status})`);
     }
     const json = (await res.json()) as unknown;

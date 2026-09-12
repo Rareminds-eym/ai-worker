@@ -1,37 +1,50 @@
-import type { ChatEvent } from "@rareminds-eym/ai-protocol";
+import type { ChatEvent, OrchestratorEvent } from "@rareminds-eym/ai-protocol";
 
 export interface StreamTerminal {
   outcome: "completed" | "failed" | "cancelled";
   usage: { inputTokens: number | null; outputTokens: number | null } | null;
 }
 
+type StreamEvent = ChatEvent | OrchestratorEvent;
+
 /**
  * Frames agent event iterables as SSE. Exactly one terminal event per
  * stream; cancellation propagates to the generator. Terminal accounting
- * runs via `onTerminal` exactly once.
+ * runs via `onTerminal` exactly once. Persona chat events and front-door
+ * events share terminal type names, so one framer serves both contracts —
+ * each contract's event shapes stay defined in ai-protocol.
  */
 export function toSseResponse(
-  events: AsyncIterable<ChatEvent>,
+  events: AsyncIterable<StreamEvent>,
   onTerminal: (terminal: StreamTerminal) => void | Promise<void>,
 ): Response {
   let settled = false;
-  const settle = (terminal: StreamTerminal): void => {
-    if (settled) return;
+  // Settlement is awaited, not fire-and-forget: the stream stays open until
+  // terminal accounting lands, so a client that reads to close observes
+  // fully settled state. Exactly-once via the `settled` flag.
+  const settle = (terminal: StreamTerminal): Promise<void> => {
+    if (settled) return Promise.resolve();
     settled = true;
-    void Promise.resolve(onTerminal(terminal));
+    return Promise.resolve(onTerminal(terminal));
   };
 
   const stream = new ReadableStream<string>({
     async start(controller) {
-      const encode = (event: ChatEvent): void => {
+      const encode = async (event: StreamEvent): Promise<boolean> => {
         controller.enqueue(`data: ${JSON.stringify(event)}\n\n`);
-        if (event.type === "completed") settle({ outcome: "completed", usage: null });
-        if (event.type === "failed") settle({ outcome: "failed", usage: null });
+        if (event.type === "completed") {
+          await settle({ outcome: "completed", usage: null });
+          return true;
+        }
+        if (event.type === "failed") {
+          await settle({ outcome: "failed", usage: null });
+          return true;
+        }
+        return false;
       };
       try {
         for await (const event of events) {
-          encode(event);
-          if (event.type === "completed" || event.type === "failed") {
+          if (await encode(event)) {
             controller.close();
             return;
           }
@@ -45,12 +58,12 @@ export function toSseResponse(
         } catch {
           // Client gone; terminal already recorded below.
         }
-        settle({ outcome: "failed", usage: null });
+        await settle({ outcome: "failed", usage: null });
         controller.close();
       }
     },
     cancel() {
-      settle({ outcome: "cancelled", usage: null });
+      void settle({ outcome: "cancelled", usage: null });
     },
   });
 

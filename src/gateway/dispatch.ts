@@ -6,6 +6,8 @@ import { POLICY } from "../config/policy.js";
 import type { Meter, ModelPolicy, ModelTransport } from "../integrations/llm/client.js";
 import { planTurn } from "../orchestrator/index.js";
 import { validatePlan } from "../orchestrator/planValidator.js";
+import type { RouterCatalogueEntry } from "../orchestrator/prompts/v1.js";
+import { CAREER_AGENT_ID, CAREER_AGENT_VERSION } from "../agents/career-talent-strategist/manifest.js";
 import { executePlan } from "../coordinator/scheduler.js";
 import { admitCareerChat } from "./admission.js";
 import type { AdmissionDeps } from "./admission.js";
@@ -30,6 +32,21 @@ function policyFor(
     temperature: policy.temperature,
     timeoutMs: policy.timeoutMs,
   };
+}
+
+/**
+ * Feature-specific planning catalogues. Each bounded pipeline plans
+ * against a catalogue containing ONLY its own feature: planning the
+ * keywords path against the chat-only V1_ELIGIBLE can only produce a
+ * chat task, which dispatch then (correctly) rejects — a guaranteed
+ * live failure with zero model-fault involved.
+ */
+function catalogueFor(feature: "keywords" | "role-overview"): RouterCatalogueEntry[] {
+  const useWhen =
+    feature === "keywords"
+      ? "domain keyword generation for a field of study"
+      : "comprehensive role overview generation for a named role";
+  return [{ agentId: CAREER_AGENT_ID, version: CAREER_AGENT_VERSION, useWhen, features: [feature] }];
 }
 
 /**
@@ -65,12 +82,12 @@ async function dispatchKeywords(
       message: `Generate domain keywords for: ${input.field}`,
       conversationId: "00000000-0000-0000-0000-000000000000",
       remainingTokens: admission.budgetCapTokens,
-    });
+    }, catalogueFor("keywords"));
   } catch (err) {
     return fail(err);
   }
   try {
-    validatePlan(plan, { maxHops: 1 });
+    validatePlan(plan, { maxHops: 1, eligible: catalogueFor("keywords") });
   } catch (err) {
     return fail(err);
   }
@@ -125,12 +142,12 @@ async function dispatchRoleOverview(
       message: `Describe the ${input.roleName} role in the ${input.clusterTitle} cluster.`,
       conversationId: "00000000-0000-0000-0000-000000000000",
       remainingTokens: admission.budgetCapTokens,
-    });
+    }, catalogueFor("role-overview"));
   } catch (err) {
     return fail(err);
   }
   try {
-    validatePlan(plan, { maxHops: 1 });
+    validatePlan(plan, { maxHops: 1, eligible: catalogueFor("role-overview") });
   } catch (err) {
     return fail(err);
   }
@@ -197,7 +214,12 @@ export async function dispatchCareerChat(
   if (request.feature !== "chat") {
     throw new WorkerError("INVALID_INPUT", "Chat input required");
   }
-  const chatInput = request.input as { conversationId: string; message: string };
+  const chatInput = request.input as {
+    conversationId: string;
+    message: string;
+    system?: string;
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+  };
   const policy = policyFor("careerTalentStrategist.chat");
 
   const plan = await (async () => {
@@ -227,6 +249,15 @@ export async function dispatchCareerChat(
     });
     throw new WorkerError("INVALID_MODEL_OUTPUT", `Planner returned '${plan.kind}' for a chat turn`);
   }
+  if (plan.tasks.length !== 1 || plan.tasks[0]?.feature !== "chat") {
+    await finalizeExecution(deps, admission.executionId, {
+      state: "failed",
+      usage: meter,
+      requestId: admission.requestId,
+      traceId,
+    });
+    throw new WorkerError("INVALID_MODEL_OUTPUT", "Planner did not produce the chat task");
+  }
 
   const outcome = await executePlan(
     plan,
@@ -236,6 +267,8 @@ export async function dispatchCareerChat(
         const events = runChatTurn(deps.transport, policy, modelMeter, {
           conversationId: input.conversationId,
           message: input.message,
+          system: input.system,
+          history: input.history,
           requestId: admission.requestId,
           executionId: admission.executionId,
         });
@@ -250,7 +283,12 @@ export async function dispatchCareerChat(
       },
     },
     modelMeter,
-    { conversationId: chatInput.conversationId, message: chatInput.message },
+    {
+      conversationId: chatInput.conversationId,
+      message: chatInput.message,
+      system: chatInput.system,
+      history: chatInput.history,
+    },
     1,
   );
 
