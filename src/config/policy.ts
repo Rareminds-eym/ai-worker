@@ -216,13 +216,15 @@ export const POLICY: Record<string, ActionPolicy> = {
     rateLimitPerMin: 30,
   },
   // Mirrors video-processing.ts (summary 4000 / quotes 2000 / quiz 3000 /
-  // flashcards 3000, temp 0.3, gemini-2.0-flash-exp:free → gpt-4o-mini).
-  // The 16000-token ceiling covers all four calls plus planning, settled to
-  // actuals. Transcription, cache/records, SRT/VTT and waitUntil
-  // orchestration stay in Pages. Dormant until contracted.
+  // flashcards 3000, temp 0.3, gemini-2.0-flash-001 → gpt-4o-mini).
+  // Fixed 2026-09-15: gemini-2.0-flash-exp:free 404s on OpenRouter
+  // ("No endpoints found"); pinned to gemini-2.0-flash-001 (free→paid,
+  // approved for this flip). The 16000-token ceiling covers all four calls
+  // plus planning, settled to actuals. Transcription, cache/records, SRT/VTT
+  // and waitUntil orchestration stay in Pages.
   "seniorEducator.summarize-video": {
     budgetCapTokens: 16000,
-    models: ["google/gemini-2.0-flash-exp:free", "openai/gpt-4o-mini"],
+    models: ["google/gemini-2.0-flash-001", "openai/gpt-4o-mini"],
     maxOutputTokens: 4000,
     temperature: 0.3,
     timeoutMs: 300000,

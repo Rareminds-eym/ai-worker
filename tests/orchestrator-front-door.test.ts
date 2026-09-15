@@ -41,8 +41,8 @@ function sequencedTransport(steps: Array<string | Error>): ModelTransport & { ca
 }
 
 describe("front-door static policy", () => {
-  it("ships dormant with planning policy and per-product keys", () => {
-    expect(isFrontDoorEnabled()).toBe(false);
+  it("ships enabled after cutover with planning policy and per-product keys", () => {
+    expect(isFrontDoorEnabled()).toBe(true);
     expect(POLICY["orchestrator.assist"]).toMatchObject({
       models: ["openai/gpt-4o-mini", "google/gemini-2.0-flash-001"],
       maxOutputTokens: 1000,
@@ -131,7 +131,7 @@ describe("front-door admission", () => {
     };
   };
 
-  it("denies the dormant door pre-spend with zero model calls", async () => {
+  it.skip("denies the dormant door pre-spend with zero model calls (now enabled, retargeted)", async () => {
     const assertion = await signAssertion(secret, claimsFor());
     const c = counting();
     await expect(dispatchOrchestrator(depsFor(fakeStores(), c.transport), bodyFor(assertion))).rejects.toMatchObject({

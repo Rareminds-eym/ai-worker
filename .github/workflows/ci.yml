@@ -22,12 +22,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Rareminds-eym/skill-echosystem-packages
-          path: skill-echosystem-packages
-      - working-directory: skill-echosystem-packages/ai-protocol
+          path: ../skill-echosystem-packages
+      - working-directory: ../skill-echosystem-packages/ai-protocol
         run: npm ci --no-audit --no-fund
-      - working-directory: skill-echosystem-packages/ai-protocol
+      - working-directory: ../skill-echosystem-packages/ai-protocol
         run: npm run build
-      - working-directory: skill-echosystem-packages/ai-protocol
+      - working-directory: ../skill-echosystem-packages/ai-protocol
         run: npm run test:run
       - run: npm ci --no-audit --no-fund
       - run: npm run type-check

@@ -22,7 +22,7 @@ describe("plan validation", () => {
   it("denies unknown agents, dormant features, bad deps and hop overruns", () => {
     const badAgent = { ...task, agentId: "ghost" };
     expect(() => validatePlan({ kind: "delegate", tasks: [badAgent], synthesis: "single" }, { maxHops: 2 })).toThrowError(WorkerError);
-    const dormant = { agentId: "senior-educator", id: "t1", feature: "suggest", input: {}, dependsOn: [] };
+    const dormant = { agentId: "growth-support-advisor", id: "t1", feature: "mentor", input: {}, dependsOn: [] };
     try {
       validatePlan({ kind: "delegate", tasks: [dormant], synthesis: "single" }, { maxHops: 2 });
       expect.unreachable();
@@ -140,8 +140,8 @@ describe("versioned agent ids (live-fire: model echoes the prompt's id@version f
     expect(() =>
       validatePlan({ kind: "delegate", tasks: [versioned], synthesis: "single" }, { maxHops: 2, eligible }),
     ).not.toThrow();
-    // Dormant features stay denied even in versioned form.
-    const dormant = { id: "t1", agentId: "senior-educator@1.0.0", feature: "suggest", input: {}, dependsOn: [] };
+    // Dormant features stay denied even in versioned form (growth feature still dormant).
+    const dormant = { id: "t1", agentId: "growth-support-advisor@1.0.0", feature: "mentor", input: {}, dependsOn: [] };
     try {
       validatePlan({ kind: "delegate", tasks: [dormant], synthesis: "single" }, { maxHops: 2 });
       expect.unreachable();

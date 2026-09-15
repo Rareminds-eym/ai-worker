@@ -42,16 +42,23 @@ export async function executeEvaluationJob(
     );
   try {
     // The full proposal crosses the step boundary into the settle step,
-    // which stores it in the execution record for status polling. Typical
-    // proposals are a few KB; wire caps bound the worst case — journal
-    // limits are a staging-soak verification item, recorded in migration.md.
-    const output = await step.do("execute", () =>
-      runGradeSubmission(ports.transport, policy, modelMeter, params.input),
-    );
+    // which stores it in the execution record for status polling. The step
+    // also checkpoints the meter so a replayed cached output restores its
+    // token accounting for settlement.
+    const analyzed = await step.do("execute", async () => {
+      const output = await runGradeSubmission(ports.transport, policy, modelMeter, params.input);
+      return {
+        output,
+        usage: { inputTokens: meter.inputTokens, outputTokens: meter.outputTokens, attempts: meter.attempts },
+      };
+    });
+    meter.inputTokens = analyzed.usage.inputTokens;
+    meter.outputTokens = analyzed.usage.outputTokens;
+    meter.attempts = analyzed.usage.attempts;
     await step.do("settle", () =>
       settle(
         "completed",
-        JSON.stringify({ kind: "grade-proposal", executionId: params.executionId, proposal: output }),
+        JSON.stringify({ kind: "grade-proposal", executionId: params.executionId, proposal: analyzed.output }),
       ),
     );
     return { state: "completed" };

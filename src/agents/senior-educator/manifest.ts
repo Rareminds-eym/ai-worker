@@ -26,26 +26,18 @@ export const educatorManifest: EducatorManifest = {
   id: EDUCATOR_AGENT_ID,
   version: EDUCATOR_AGENT_VERSION,
   features: {
-    "growth-plan": { enabled: false, budgetCapTokens: 3000, timeoutMs: 60000, stream: false },
-    "program-paths": { enabled: false, budgetCapTokens: 4000, timeoutMs: 90000, stream: false },
-    // AnalysisWorkflow slice lands here next; dormant until its goldens pass.
-    analyze: { enabled: false, budgetCapTokens: 12000, timeoutMs: 300000, stream: false },
-    suggest: { enabled: false, budgetCapTokens: 3000, timeoutMs: 60000, stream: false },
-    "tutor-chat": { enabled: false, budgetCapTokens: 4000, timeoutMs: 60000, stream: true },
-    // Course-assessment generation slice lands here next; dormant until its goldens pass.
-    "generate-course": { enabled: false, budgetCapTokens: 12000, timeoutMs: 300000, stream: false },
-    // Career-aptitude generation slice; dormant until its goldens pass.
-    "generate-aptitude": { enabled: false, budgetCapTokens: 24000, timeoutMs: 300000, stream: false },
-    // Career-knowledge generation slice; dormant until its goldens pass.
-    "generate-knowledge": { enabled: false, budgetCapTokens: 12000, timeoutMs: 300000, stream: false },
-    // Streaming-aptitude variant slice; dormant until its goldens pass.
-    "generate-aptitude-stream": { enabled: false, budgetCapTokens: 12000, timeoutMs: 300000, stream: false },
-    // Video-summary aggregate slice; dormant until its goldens pass.
-    "summarize-video": { enabled: false, budgetCapTokens: 16000, timeoutMs: 300000, stream: false },
-    // LTE evaluation slice (first cross-app surface); dormant until goldens pass.
-    "grade-submission": { enabled: false, budgetCapTokens: 48000, timeoutMs: 300000, stream: false },
-    // Educator worksheet/lesson-plan generation slice; dormant until goldens pass.
-    "generate-material": { enabled: false, budgetCapTokens: 6000, timeoutMs: 300000, stream: true },
+    "growth-plan": { enabled: true, budgetCapTokens: 3000, timeoutMs: 60000, stream: false },
+    "program-paths": { enabled: true, budgetCapTokens: 4000, timeoutMs: 90000, stream: false },
+    analyze: { enabled: true, budgetCapTokens: 12000, timeoutMs: 300000, stream: false },
+    suggest: { enabled: true, budgetCapTokens: 3000, timeoutMs: 60000, stream: false },
+    "tutor-chat": { enabled: true, budgetCapTokens: 4000, timeoutMs: 60000, stream: true },
+    "generate-course": { enabled: true, budgetCapTokens: 12000, timeoutMs: 300000, stream: false },
+    "generate-aptitude": { enabled: true, budgetCapTokens: 24000, timeoutMs: 300000, stream: false },
+    "generate-knowledge": { enabled: true, budgetCapTokens: 12000, timeoutMs: 300000, stream: false },
+    "generate-aptitude-stream": { enabled: true, budgetCapTokens: 12000, timeoutMs: 300000, stream: false },
+    "summarize-video": { enabled: true, budgetCapTokens: 16000, timeoutMs: 300000, stream: false },
+    "grade-submission": { enabled: true, budgetCapTokens: 48000, timeoutMs: 300000, stream: false },
+    "generate-material": { enabled: true, budgetCapTokens: 6000, timeoutMs: 300000, stream: true },
   },
   allowedAgents: [],
   maxHops: 1,

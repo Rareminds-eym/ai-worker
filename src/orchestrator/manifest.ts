@@ -8,8 +8,8 @@ export const ORCHESTRATOR_ASSIST_ACTION = "orchestration.assist" as const;
 export const orchestratorManifest = {
   id: ORCHESTRATOR_AGENT_ID,
   version: ORCHESTRATOR_AGENT_VERSION,
-  /** Master switch for `orchestrator()`. Admission denies while false. */
-  enabled: false,
+  /** Master switch for `orchestrator()` — enabled 2026-09-15 with analyze+summarize-video+grade-submission proven. */
+  enabled: true,
 };
 
 export function isFrontDoorEnabled(): boolean {

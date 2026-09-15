@@ -115,7 +115,14 @@ function parseBody(method: "careerTalentStrategist" | "seniorEducator", body: un
     };
   } catch (err) {
     if (err instanceof WorkerError) throw err;
-    throw new WorkerError("INVALID_INPUT", "Invalid request envelope");
+    const detail =
+      err instanceof Error && "flatten" in err && typeof (err as { flatten?: () => unknown }).flatten === "function"
+        ? JSON.stringify((err as { flatten: () => unknown }).flatten()).slice(0, 2000)
+        : err instanceof Error && "issues" in err
+          ? JSON.stringify((err as { issues: unknown }).issues).slice(0, 2000)
+          : String(err).slice(0, 2000);
+    console.error(JSON.stringify({ level: "error", kind: "admission-parse", method, detail, bodyKeys: body && typeof body === "object" ? Object.keys(body as object) : null }));
+    throw new WorkerError("INVALID_INPUT", `Invalid request envelope: ${detail.slice(0, 500)}`);
   }
 }
 
