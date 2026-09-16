@@ -1,7 +1,6 @@
 export interface Env {
   ENVIRONMENT?: string;
   ALLOWED_ORIGINS?: string;
-  AI_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
   /** Shared HMAC secret for Pages-issued execution assertions. */
   AI_ASSERT_SECRET?: string;

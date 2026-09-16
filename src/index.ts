@@ -5,78 +5,10 @@ export { BudgetLedger } from "./state/BudgetLedger.js";
 export { RateLimiter } from "./state/RateLimiter.js";
 export { AnalysisWorkflow } from "./workflows/analysis/AnalysisWorkflow.js";
 export { ArtifactEvaluationWorkflow } from "./workflows/artifact-evaluation/ArtifactEvaluationWorkflow.js";
-import { WorkerError } from "./gateway/errors.js";
 import { getCorsHeaders, handleError, jsonError, jsonOk } from "./gateway/response.js";
-import { readJsonBody } from "./gateway/validate.js";
-import { dispatchCareerChat } from "./gateway/dispatch.js";
-import type { DispatchDeps } from "./gateway/dispatch.js";
 import { handleUsageBatch } from "./observability/usageConsumer.js";
 import { reconcile } from "./services/reconciliation.js";
-import { openRouterTransport } from "./integrations/llm/openRouterAdapter.js";
-import { OPENROUTER_API_URL, OPENROUTER_SITE_NAME, OPENROUTER_SITE_URL } from "./config/policy.js";
-import { doBudgetStore, doExecutionStore, doRateStore } from "./services/stores.js";
-
-function unauthorized(request: Request, env: Env): Response | null {
-  if (request.method === "OPTIONS" || new URL(request.url).pathname === "/health") return null;
-  const expected = env.AI_API_KEY ?? "";
-  if (!expected) {
-    return jsonError(request, env, "INTERNAL_ERROR", "Service misconfigured");
-  }
-  const got =
-    request.headers.get("X-Internal-Api-Key") ??
-    request.headers.get("X-API-Key") ??
-    request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ??
-    "";
-  if (got.length !== expected.length) {
-    return jsonError(request, env, "UNAUTHORIZED", "Missing or invalid credentials");
-  }
-  let diff = 0;
-  for (let i = 0; i < got.length; i++) diff |= got.charCodeAt(i) ^ expected.charCodeAt(i);
-  if (diff !== 0) {
-    return jsonError(request, env, "UNAUTHORIZED", "Missing or invalid credentials");
-  }
-  return null;
-}
-
-async function handleRun(request: Request, env: Env): Promise<Response> {
-  // Same dispatch as the RPC method: HTTP ingress is a second door into the
-  // same gateway, used for local verification and debugging only.
-  const body = await readJsonBody(request);
-  const assertSecret = env.AI_ASSERT_SECRET ?? "";
-  const openRouterKey = env.OPENROUTER_API_KEY ?? "";
-  const executionLedger = env.EXECUTION_LEDGER;
-  const budgetLedger = env.BUDGET_LEDGER;
-  const rateLimiter = env.RATE_LIMITER;
-  if (!assertSecret || !openRouterKey || !executionLedger || !budgetLedger || !rateLimiter) {
-    throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
-  }
-  const sendUsage = env.USAGE_QUEUE
-    ? async (message: { outboxId: number; executionId: string }): Promise<void> => {
-        await env.USAGE_QUEUE?.send(message);
-      }
-    : undefined;
-  return (async () => {
-    const out = await dispatchCareerChat(
-      {
-        execStore: doExecutionStore(executionLedger.get(executionLedger.idFromName("v1"))),
-        budgetStore: doBudgetStore(budgetLedger.get(budgetLedger.idFromName("v1"))),
-        rateStore: doRateStore(rateLimiter.get(rateLimiter.idFromName("v1"))),
-        assertSecret,
-        newExecutionId: () => crypto.randomUUID(),
-        nowMs: () => Date.now(),
-        transport: openRouterTransport(
-          { apiKey: openRouterKey, siteUrl: OPENROUTER_SITE_URL, siteName: OPENROUTER_SITE_NAME },
-          OPENROUTER_API_URL,
-        ),
-        sendUsage,
-        traceId: () => crypto.randomUUID(),
-      } satisfies DispatchDeps,
-      body,
-    );
-    if (out instanceof Response) return out;
-    return Response.json(out, { headers: { "Cache-Control": "no-store" } });
-  })();
-}
+import { doExecutionStore } from "./services/stores.js";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -87,11 +19,6 @@ export default {
       const url = new URL(request.url);
       if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
         return jsonOk(request, env, { service: "ai-api", status: "ok" });
-      }
-      const denied = unauthorized(request, env);
-      if (denied) return denied;
-      if (request.method === "POST" && url.pathname === "/run") {
-        return await handleRun(request, env);
       }
       return jsonError(request, env, "INVALID_INPUT", "Unknown route");
     } catch (err) {

@@ -67,5 +67,6 @@ max_retries = 5
 dead_letter_queue = "ai-usage-dlq"
 
 # Secrets (never committed; local values go in .dev.vars, never real credentials):
-#   AI_API_KEY         - shared key for direct HTTP ingress (RPC callers do not use it)
 #   OPENROUTER_API_KEY - provider credential, worker-owned after cutover
+#   AI_ASSERT_SECRET   - HMAC for Pages→Worker assertions
+#   AI_INTERNAL_SECRET - HMAC for Worker→Pages internal gateway

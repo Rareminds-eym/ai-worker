@@ -1,6 +1,5 @@
 # Local-only variable NAMES. Never put real credentials here.
 # Copy to .dev.vars (gitignored) and fill in for `wrangler dev`.
-AI_API_KEY=dev-only-placeholder-min-32-chars-long
 OPENROUTER_API_KEY=dev-only-placeholder
 AI_ASSERT_SECRET=dev-only-placeholder-min-32-chars-long-assert
 # Base URL + shared secret for worker-to-Pages internal calls (dev: local Pages).

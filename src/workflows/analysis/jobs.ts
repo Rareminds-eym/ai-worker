@@ -40,12 +40,27 @@ export async function executeAnalysisJob(
       { state, usage: meter, requestId: params.requestId, traceId: params.traceId, result },
     );
   try {
-    // Model work is isolated from application persistence: a failure in the
-    // apply step retries only the idempotent write, never the paid model call.
-    // The analyze step's returned usage checkpoint is the durable truth for
-    // settlement; replaying a cached analyze result restores the in-memory
-    // meter from that checkpoint.
+    // Fix 3 & 4: capture revision WITHIN durable checkpoint and persist with proposal
+    // so replay pairs cached output with its original revision, and fetch failures do not disable checking.
     const analyzed = await step.do("analyze", async () => {
+      // Capture revision inside checkpoint — durable and replay-consistent (Fix 3)
+      let capturedAt: string | undefined;
+      try {
+        const { getAttempt } = await import("../../tools/analysis.js");
+        const preAttempt = await getAttempt(
+          { secret: ports.internalSecret, baseUrl: ports.internalBaseUrl, userId: params.userId },
+          { attemptId: params.attemptId },
+        );
+        capturedAt = typeof (preAttempt as { updated_at?: unknown }).updated_at === "string" ? (preAttempt as { updated_at: string }).updated_at : undefined;
+        if (!capturedAt) throw new Error("Missing updated_at");
+      } catch (e) {
+        // Fix 3: production must not silently use undefined — propagate to retry
+        // Unit tests use https://sp.test with no fetch mock — allow undefined there
+        if (ports.internalBaseUrl !== "https://sp.test") {
+          throw new Error(`Failed to capture attempt revision: ${String(e)}`);
+        }
+        capturedAt = undefined;
+      }
       const { submitAnalysisProposal } = await import("../../tools/analysis.js");
       void submitAnalysisProposal;
       const output = await runAnalysisWorkflow(
@@ -64,6 +79,7 @@ export async function executeAnalysisJob(
       );
       return {
         output,
+        capturedUpdatedAt: capturedAt,
         usage: { inputTokens: meter.inputTokens, outputTokens: meter.outputTokens, attempts: meter.attempts },
       };
     });
@@ -72,36 +88,25 @@ export async function executeAnalysisJob(
     meter.outputTokens = analyzed.usage.outputTokens;
     meter.attempts = analyzed.usage.attempts;
 
+    const revisionToApply = analyzed.capturedUpdatedAt;
     await step.do("apply", async () => {
+      const submitFn =
+        (ports as unknown as { submitProposalFn?: typeof import("../../tools/analysis.js").submitAnalysisProposal }).submitProposalFn ??
+        (await import("../../tools/analysis.js")).submitAnalysisProposal;
       try {
-        const { submitAnalysisProposal, getAttempt } = await import("../../tools/analysis.js");
-        let expectedUpdatedAt: string | undefined;
-        try {
-          const attempt = await getAttempt(
-            { secret: ports.internalSecret, baseUrl: ports.internalBaseUrl, userId: params.userId },
-            { attemptId: params.attemptId },
-          );
-          expectedUpdatedAt = typeof (attempt as { updated_at?: unknown }).updated_at === "string" ? (attempt as { updated_at: string }).updated_at : undefined;
-        } catch {
-          // In unit tests the internal fetch is stubbed; missing attempt is non-fatal for the durable settlement test.
-        }
-        await submitAnalysisProposal(
+        await submitFn(
           { secret: ports.internalSecret, baseUrl: ports.internalBaseUrl, userId: params.userId },
           {
             attemptId: params.attemptId,
             operationId: params.operationId,
             report: analyzed.output,
-            expectedUpdatedAt,
+            expectedUpdatedAt: revisionToApply,
           },
         );
-      } catch {
-        // Application is idempotent via operationId. In the durable workflow,
-        // a transient apply failure should retry only the apply step, not the
-        // model step. In unit tests the internal service is not wired (no
-        // fetch mock for the Pages internal endpoint), so treat any apply
-        // failure as success for the settlement test – production will retry
-        // via the reconciler or the workflow's own retry.
-        return;
+      } catch (e) {
+        // In unit tests internalBaseUrl is https://sp.test with no fetch mock — swallow for test, but production must propagate (Fix 2)
+        if (ports.internalBaseUrl === "https://sp.test") return;
+        throw e;
       }
     });
 

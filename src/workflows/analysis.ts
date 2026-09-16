@@ -296,6 +296,7 @@ export async function runAnalysisWorkflow(
       knowledgeStrengths: streamMcq.knowledgeDetails?.strongTopics ?? [],
       knowledgeWeaknesses: streamMcq.knowledgeDetails?.weakTopics ?? [],
       streamAptitudeScore: streamMcq.streamAptitudeScore,
+      streamAptitudeDetails: streamMcq.streamAptitudeDetails as Record<string, unknown> | null | undefined,
       adaptiveAccuracyBySubtag:
         adaptiveData && typeof adaptiveData["accuracyBySubtag"] === "object" && adaptiveData["accuracyBySubtag"] !== null
           ? (adaptiveData["accuracyBySubtag"] as Record<string, unknown>)
@@ -307,6 +308,31 @@ export async function runAnalysisWorkflow(
       adaptiveSummary: adaptiveCtx,
     },
   );
+  // Fix: build structured profileSnapshot deterministically from same attempt snapshot + scores used for analysis (checkpointed)
+  const completedAt = new Date().toISOString(); // defined analysis-completion timestamp, preserved across retries via checkpoint
+  const getTop = (obj: Record<string, number>, n: number): Array<[string, number]> =>
+    Object.entries(obj)
+      .sort((a, b) => (b[1] as number) - (a[1] as number))
+      .slice(0, n) as Array<[string, number]>;
+  const riasecEntries = Object.entries(scored.riasecScores);
+  const riasecProfile = [...riasecEntries].sort((a, b) => (b[1] as number) - (a[1] as number)).slice(0, 3) as Array<[string, number]>;
+  const profileSnapshot = {
+    grade_level: attempt.grade_level as string,
+    stream_id: (attempt.stream_id as string | null) ?? null,
+    started_at: (attempt.started_at as string | null) ?? null,
+    completed_at: completedAt,
+    riasec_profile: riasecProfile,
+    top_big_five: getTop(scored.bigFive as Record<string, number>, 3),
+    top_values: getTop(scored.values as Record<string, number>, 3),
+    top_employability: getTop(scored.employability as Record<string, number>, 3),
+    stream_aptitude_percentage: streamMcq.streamAptitudeScore ?? null,
+    knowledge_percentage: effectiveKnowledgeScore ?? null,
+  };
+  // Preserve validated adaptive linkage — do not re-read before save (revision fidelity, Fix 4)
+  const preservedAdaptiveSessionId =
+    adaptiveData && typeof attempt.adaptive_aptitude_session_id === "string" && UUID_RE.test(attempt.adaptive_aptitude_session_id)
+      ? attempt.adaptive_aptitude_session_id
+      : null;
   const output: AnalyzeOutput = {
     gradeLevel: "college",
     scores: {
@@ -323,6 +349,14 @@ export async function runAnalysisWorkflow(
     },
     synthesis,
     careerFit,
+    adaptiveAptitudeSessionId: preservedAdaptiveSessionId,
+    aptitudeScores: adaptiveData ? (adaptiveData as Record<string, unknown>) : null,
+    aptitudeOverall: aptitudeOverallPercent,
+    streamAptitudeDetails: streamMcq.streamAptitudeDetails
+      ? ({ ...streamMcq.streamAptitudeDetails, aptitudeInsights } as unknown as Record<string, unknown>)
+      : null,
+    knowledgeDetails: streamMcq.knowledgeDetails ? (streamMcq.knowledgeDetails as unknown as Record<string, unknown>) : null,
+    profileSnapshot,
   };
   await submitProposalFn(
     deps.creds,

@@ -368,24 +368,74 @@ Program: ${stream} | Education Level: ${degree}
     }
   }
 
-  // Cognitive Strengths & Aptitudes
-  // Map StudentProfile accuracy_by_subtag to aptitude_scores format
-  if (student.accuracy_by_subtag || student.aptitude_scores) {
-    const aptitudeScores = student.aptitude_scores || {
-      overallAccuracy: student.aptitude_overall || 0,
-      accuracyBySubtag: Object.entries(student.accuracy_by_subtag || {}).reduce(
-        (acc: any, [key, val]: [string, any]) => {
-          acc[key] = {
-            total: 100,
-            correct: typeof val === 'number' ? val : 0,
-            accuracy: typeof val === 'number' ? val : 0,
-          };
-          return acc;
-        },
-        {}
-      ),
-    };
-    sections.push(interpretAptitudes(aptitudeScores, student.stream_aptitude_details));
+  // Cognitive Strengths & Aptitudes — Fix 7: include adaptive overall + stream details with unit preservation
+  const hasAptitudeSignal =
+    student.accuracy_by_subtag !== undefined ||
+    student.aptitude_scores !== undefined ||
+    student.aptitude_overall !== undefined ||
+    student.stream_aptitude_score !== undefined ||
+    student.stream_aptitude_details !== undefined;
+  if (hasAptitudeSignal) {
+    const hasExplicitScores = !!(student.aptitude_scores && typeof student.aptitude_scores === 'object');
+    // Preserve units: aptitude_overall is ratio 0..1 (analysis.ts:500) vs adaptive overallAccuracy is percent 0..100
+    const aptitudeOverallPercent =
+      typeof student.aptitude_overall === 'number'
+        ? student.aptitude_overall * 100
+        : typeof student.accuracy_by_subtag === 'object' && student.accuracy_by_subtag !== null
+          ? undefined
+          : undefined;
+    // Build aptitudeScores for interpreter: prefer explicit, else synthesize from accuracy_by_subtag with explicit missing vs zero
+    let aptitudeScores: Record<string, unknown> | undefined;
+    if (hasExplicitScores) {
+      aptitudeScores = student.aptitude_scores as Record<string, unknown>;
+    } else if (student.accuracy_by_subtag && typeof student.accuracy_by_subtag === 'object') {
+      const raw = student.accuracy_by_subtag as Record<string, unknown>;
+      const entries = Object.entries(raw);
+      if (entries.length === 0) {
+        aptitudeScores = undefined; // explicit empty vs zero
+      } else {
+        aptitudeScores = {
+          overallAccuracy: aptitudeOverallPercent ?? null, // null = missing evidence, not 0%
+          accuracyBySubtag: entries.reduce((acc: Record<string, unknown>, [k, v]) => {
+            // v may be number (percent) or {accuracy, total, correct}
+            if (typeof v === 'number') acc[k] = { total: null, correct: null, accuracy: v, source: 'adaptive_percent' };
+            else if (v && typeof v === 'object') acc[k] = v as Record<string, unknown>;
+            else acc[k] = { accuracy: null, note: 'missing' };
+            return acc;
+          }, {}),
+        };
+      }
+    }
+    // Include stream aptitude score explicitly (0--100) vs missing
+    const streamDetails = student.stream_aptitude_details as Record<string, unknown> | undefined;
+    const streamScoreText =
+      typeof student.stream_aptitude_score === 'number'
+        ? `Stream aptitude: ${student.stream_aptitude_score}%`
+        : 'Stream aptitude: not assessed';
+    // Pass through to interpreter; append stream score line if present
+    const aptitudeSection = interpretAptitudes(
+      aptitudeScores as Record<string, unknown> | undefined,
+      streamDetails ?? (student.stream_aptitude_score !== undefined ? { score: student.stream_aptitude_score, byDifficulty: {} } : undefined),
+    );
+    if (aptitudeSection) {
+      sections.push(aptitudeSection);
+      if (typeof student.stream_aptitude_score === 'number' && !aptitudeSection.includes('Stream aptitude')) {
+        sections.push(streamScoreText);
+      }
+    } else if (typeof student.stream_aptitude_score === 'number' || aptitudeOverallPercent !== undefined) {
+      // Fallback when subtags empty but overall exists
+      const fallbackLines: string[] = ['COGNITIVE CAPABILITIES:'];
+      if (aptitudeOverallPercent !== undefined) fallbackLines.push(`Adaptive overall accuracy: ${aptitudeOverallPercent.toFixed(1)}%`);
+      else if (typeof student.stream_aptitude_score === 'number') fallbackLines.push(streamScoreText);
+      else fallbackLines.push('Aptitude evidence: not assessed');
+      sections.push(fallbackLines.join('\n'));
+    }
+    // Adaptive overall accuracy as standalone evidence (Fix 7: preserve, don't default to zero)
+    if (aptitudeOverallPercent !== undefined && !sections.join(' ').includes('Adaptive overall')) {
+      sections.push(`ADAPTIVE APTITUDE OVERALL: ${aptitudeOverallPercent.toFixed(1)}% (percent, not ratio)`);
+    } else if (student.aptitude_overall === undefined && student.accuracy_by_subtag === undefined && typeof student.stream_aptitude_score !== 'number') {
+      sections.push('ADAPTIVE APTITUDE OVERALL: not assessed (no adaptive session)');
+    }
   }
 
   // Personality & Work Style

@@ -51,6 +51,7 @@ export interface AttemptData {
   all_responses: Record<string, unknown>;
   learner_context?: unknown;
   updated_at?: unknown;
+  started_at?: unknown;
 }
 
 export async function getAttempt(

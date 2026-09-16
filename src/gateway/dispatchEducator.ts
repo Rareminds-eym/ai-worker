@@ -160,45 +160,69 @@ async function runFeature(
     });
     throw err;
   };
+  // Deterministic routing: message explicitly names the required
+  // agentId + feature so the LLM does not guess between
+  // generate-aptitude / generate-knowledge / generate-course.
   const planMessage =
     feature === "growth-plan"
-      ? `Build a growth plan for: ${typeof input.roleName === "string" ? input.roleName : "the role"}`
+      ? `You must delegate to senior-educator@1.0.0 feature growth-plan. Build a growth plan for role: ${typeof input.roleName === "string" ? input.roleName : "the role"}`
       : feature === "suggest"
-        ? `Suggest questions for lesson: ${typeof input.lessonTitle === "string" ? input.lessonTitle : "the lesson"}`
+        ? `You must delegate to senior-educator@1.0.0 feature suggest. Suggest questions for lesson: ${typeof input.lessonTitle === "string" ? input.lessonTitle : "the lesson"}`
         : feature === "generate-course"
-          ? `Generate course questions for: ${typeof input.courseName === "string" ? input.courseName : "the course"}`
+          ? `You must delegate to senior-educator@1.0.0 feature generate-course. Generate course questions for course: ${typeof input.courseName === "string" ? input.courseName : "the course"} (level ${typeof (input as { level?: unknown }).level === "string" ? (input as { level: string }).level : "unknown"})`
           : feature === "generate-aptitude"
-            ? `Generate aptitude questions for stream: ${typeof input.streamId === "string" ? input.streamId : "the stream"}`
+            ? `You must delegate to senior-educator@1.0.0 feature generate-aptitude. Input streamId=${typeof input.streamId === "string" ? input.streamId : "the stream"} gradeLevel=${typeof (input as { gradeLevel?: unknown }).gradeLevel === "string" ? (input as { gradeLevel: string }).gradeLevel : ""} — return exactly one task with feature generate-aptitude`
             : feature === "generate-knowledge"
-              ? `Generate knowledge questions for: ${typeof input.streamName === "string" ? input.streamName : "the stream"}`
+              ? `You must delegate to senior-educator@1.0.0 feature generate-knowledge. Input streamId=${typeof (input as { streamId?: unknown }).streamId === "string" ? (input as { streamId: string }).streamId : "unknown"} streamName=${typeof input.streamName === "string" ? input.streamName : "the stream"} gradeLevel=${typeof (input as { gradeLevel?: unknown }).gradeLevel === "string" ? (input as { gradeLevel: string }).gradeLevel : ""} — return exactly one task with feature generate-knowledge`
               : feature === "generate-aptitude-stream"
-                ? `Stream aptitude questions for stream: ${typeof input.streamId === "string" ? input.streamId : "the stream"}`
+                ? `You must delegate to senior-educator@1.0.0 feature generate-aptitude-stream. Stream aptitude questions for streamId=${typeof input.streamId === "string" ? input.streamId : "the stream"}`
                 : feature === "summarize-video"
-                  ? "Summarize the video transcript."
-                  : "Generate program career paths.";
+                  ? "You must delegate to senior-educator@1.0.0 feature summarize-video. Summarize the video transcript."
+                  : `You must delegate to senior-educator@1.0.0 feature ${feature}. Generate program career paths.`;
+  // Planning must be deterministic — use low temperature and small cap.
+  const plannerPolicy: typeof policy = { ...policy, temperature: 0.1, maxTokens: Math.min(policy.maxTokens, 1000) };
   let plan;
-  try {
-    plan = await planTurn(
-      deps.transport,
-      policy,
-      modelMeter,
-      {
-        message: planMessage,
-        conversationId: "00000000-0000-0000-0000-000000000000",
-        remainingTokens: admission.budgetCapTokens,
-      },
-      EDUCATOR_ELIGIBLE,
-    );
-  } catch (err) {
-    return fail(err);
+  let lastPlanError: unknown = null;
+  // No synthetic fallback per project rule: retry the real planner once
+  // before failing. This handles transient model flakes without masking.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      plan = await planTurn(
+        deps.transport,
+        plannerPolicy,
+        modelMeter,
+        {
+          message: planMessage + (attempt === 1 ? " — previous attempt returned wrong feature, correct it" : ""),
+          conversationId: "00000000-0000-0000-0000-000000000000",
+          remainingTokens: admission.budgetCapTokens,
+        },
+        EDUCATOR_ELIGIBLE,
+      );
+    } catch (err) {
+      lastPlanError = err;
+      // Advanceable errors inside planTurn already exhausted model fallback;
+      // retry the whole turn once.
+      if (attempt === 0) continue;
+      return fail(err);
+    }
+    try {
+      validatePlan(plan, { maxHops: 1, eligible: EDUCATOR_ELIGIBLE });
+    } catch (err) {
+      lastPlanError = err;
+      if (attempt === 0) continue;
+      return fail(err);
+    }
+    if (plan.kind !== "delegate" || plan.tasks.length !== 1 || plan.tasks[0]?.feature !== feature) {
+      lastPlanError = new WorkerError("INVALID_MODEL_OUTPUT", `Planner did not produce the educator task (got ${plan.kind === "delegate" ? plan.tasks[0]?.feature ?? "no-feature" : plan.kind})`);
+      // Log full plan for diagnostics (no PII beyond feature)
+      console.error(JSON.stringify({ level: "error", kind: "planner-feature-mismatch", expected: feature, got: plan, attempt, requestId: admission.requestId, executionId: admission.executionId }));
+      if (attempt === 0) continue;
+      return fail(lastPlanError);
+    }
+    break;
   }
-  try {
-    validatePlan(plan, { maxHops: 1, eligible: EDUCATOR_ELIGIBLE });
-  } catch (err) {
-    return fail(err);
-  }
-  if (plan.kind !== "delegate" || plan.tasks.length !== 1 || plan.tasks[0]?.feature !== feature) {
-    return fail(new WorkerError("INVALID_MODEL_OUTPUT", "Planner did not produce the educator task"));
+  if (!plan) {
+    return fail(lastPlanError ?? new WorkerError("INVALID_MODEL_OUTPUT", "Planner did not produce the educator task"));
   }
   try {
     if (feature === "growth-plan") {

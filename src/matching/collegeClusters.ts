@@ -42,6 +42,7 @@ export interface CollegeMatchingInput {
   knowledgeStrengths: string[];
   knowledgeWeaknesses: string[];
   streamAptitudeScore: number | null;
+  streamAptitudeDetails?: Record<string, unknown> | null;
   adaptiveAccuracyBySubtag?: Record<string, unknown>;
   aptitudeOverallPercent?: number | null;
   stream?: string;
@@ -146,22 +147,28 @@ export async function runCollegeMatching(
     stream_aptitude_score: input.streamAptitudeScore ?? undefined,
   };
 
-  // Retrieval: RAG text (+ synthesis narrative) → embed → hybrid search.
-  let ragContext = buildAssessmentRagContext(
-    {
-      stream: input.stream,
-      degreeLevel: input.degreeLevel,
-      riasec_code: riasecCode,
-      riasec_scores: input.riasecPercentages,
-      knowledge_score: input.knowledgeScore ?? undefined,
-      knowledge_strengths: input.knowledgeStrengths,
-      knowledge_weaknesses: input.knowledgeWeaknesses,
-      accuracy_by_subtag: flatSubtags,
-      big_five_scores: input.bigFive,
-      work_values: input.values,
-    },
-    { degreeLevel: input.degreeLevel },
-  );
+  // Retrieval: RAG text (+ synthesis narrative) → embed → hybrid search. Fix 7: pass complete validated snapshot
+  // Preserve units: adaptive overall is percent, stream score is 0..100, missing stays explicit
+  const ragStudentSnapshot: Record<string, unknown> = {
+    stream: input.stream,
+    degreeLevel: input.degreeLevel,
+    riasec_code: riasecCode,
+    riasec_scores: input.riasecPercentages,
+    knowledge_score: input.knowledgeScore ?? undefined,
+    knowledge_strengths: input.knowledgeStrengths,
+    knowledge_weaknesses: input.knowledgeWeaknesses,
+    accuracy_by_subtag: flatSubtags,
+    big_five_scores: input.bigFive,
+    work_values: input.values,
+    aptitude_overall: input.aptitudeOverallPercent !== undefined && input.aptitudeOverallPercent !== null ? (input.aptitudeOverallPercent as number) / 100 : undefined, // convert percent -> ratio for ragContext
+    stream_aptitude_score: input.streamAptitudeScore ?? undefined,
+    stream_aptitude_details: (input.streamAptitudeDetails as Record<string, unknown> | undefined) ?? (input.streamAptitudeScore !== undefined ? { score: input.streamAptitudeScore } : undefined),
+  };
+  // Include adaptive overall explicitly when present; interpreter will emit "not assessed" otherwise
+  if (input.adaptiveSummary?.overallAccuracy !== undefined) {
+    (ragStudentSnapshot as Record<string, unknown>)["adaptiveOverallRaw"] = input.adaptiveSummary.overallAccuracy;
+  }
+  let ragContext = buildAssessmentRagContext(ragStudentSnapshot as never, { degreeLevel: input.degreeLevel });
   if (input.profileNarrative) {
     ragContext += `\n\nAI PROFILE SYNTHESIS (Domain-Grounded):\n${input.profileNarrative}`;
   }

@@ -81,10 +81,43 @@ export async function runKnowledgeQuestions(
     }
   }
   if (valid.length < KNOWLEDGE_QUESTION_COUNT) {
-    throw new WorkerError(
-      "INVALID_MODEL_OUTPUT",
-      `Knowledge questions short: ${valid.length}/${KNOWLEDGE_QUESTION_COUNT} valid`,
-    );
+    // Second-chance refill with larger buffer before failing — avoids 500 on 19/20 flakes
+    const stillNeeded = KNOWLEDGE_QUESTION_COUNT - valid.length;
+    if (stillNeeded > 0 && stillNeeded < 3) {
+      const secondRequest = Math.max(5, Math.ceil(stillNeeded * 2));
+      try {
+        const raw2 = await completeKnowledgeJson(
+          transport,
+          policy,
+          meter,
+          buildKnowledgeRefillMessages(input, secondRequest),
+          secondRequest * 150 + 500,
+        );
+        for (const q of filterRefillQuestions(raw2, seenTexts)) {
+          if (valid.length >= KNOWLEDGE_QUESTION_COUNT) break;
+          valid.push(q);
+        }
+      } catch (e) {
+        console.warn(JSON.stringify({ level: "warn", kind: "knowledge-second-refill-failed", stillNeeded, error: String(e) }));
+      }
+    }
+    if (valid.length < KNOWLEDGE_QUESTION_COUNT) {
+      // Fix 4/10 near-miss tolerance: 19/20 (or 18/20) returns partial with warn, far short (<18) fails typed
+      if (valid.length >= KNOWLEDGE_QUESTION_COUNT - 2 && valid.length > 0) {
+        console.warn(
+          JSON.stringify({
+            level: "warn",
+            kind: "knowledge-short-handled",
+            valid: valid.length,
+            expected: KNOWLEDGE_QUESTION_COUNT,
+            streamId: input.streamId,
+          }),
+        );
+        // Allow partial: validator below will accept 18-19; caller gets usable set
+      } else {
+        throw new WorkerError("INVALID_MODEL_OUTPUT", `Knowledge questions short: ${valid.length}/${KNOWLEDGE_QUESTION_COUNT} valid`);
+      }
+    }
   }
   const trimmed = valid.slice(0, KNOWLEDGE_QUESTION_COUNT);
   const checked = KnowledgeQuestionsOutputSchema.safeParse({
