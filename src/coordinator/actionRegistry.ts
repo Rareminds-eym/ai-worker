@@ -13,14 +13,15 @@ export interface ActionRoute {
 /**
  * Product × method × feature allowlist, derived from the manifests so new
  * features cannot drift out of sync. A product may only reach its own
- * features: SkillPassport owns the full catalogue except LTE-only
- * evaluation, and LTE reaches exactly its evaluation feature. Unknown
+ * features: SkillPassport owns the educator catalogue; LTE reaches no
+ * seniorEducator features (its evaluation feature was removed with the
+ * assessment strip — the door answers unsupported for LTE). Unknown
  * features are invalid input; known-but-dormant or out-of-product features
  * are access denials — all deny pre-spend.
  */
 function educatorFeaturesFor(product: "skillpassport" | "lte"): readonly string[] {
   const all = Object.keys(educatorManifest.features);
-  return product === "lte" ? all.filter((f) => f === "grade-submission") : all.filter((f) => f !== "grade-submission");
+  return product === "lte" ? [] : all;
 }
 
 const PRODUCT_METHODS: Record<string, Record<string, () => readonly string[]>> = {

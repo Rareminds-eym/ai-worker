@@ -3,9 +3,6 @@ import { openRouterTransport } from "../../src/integrations/llm/openRouterAdapte
 import type { Meter } from "../../src/integrations/llm/client.js";
 import { OPENROUTER_API_URL, OPENROUTER_SITE_NAME, OPENROUTER_SITE_URL, POLICY } from "../../src/config/policy.js";
 import { runTutorSuggestions } from "../../src/agents/senior-educator/tutor-suggestions.js";
-import { runGrowthPlan } from "../../src/agents/senior-educator/growth-plan.js";
-import { runCourseQuestions } from "../../src/agents/senior-educator/course-questions.js";
-import { runGradeSubmission } from "../../src/agents/senior-educator/evaluation.js";
 import { runSummarizeVideo } from "../../src/agents/senior-educator/summarize-video.js";
 
 /**
@@ -46,40 +43,6 @@ describe.skipIf(!LIVE)("extended slice goldens (live model)", () => {
     expect(out.questions.length).toBeGreaterThanOrEqual(3);
     expect(out.questions.length).toBeLessThanOrEqual(5);
   }, 120000);
-
-  it("growth-plan returns strengths and a timeline", async () => {
-    const out = await runGrowthPlan(transport(), live("seniorEducator.growth-plan"), meter(), {
-      roleName: "Nurse",
-      capabilities: ["Care"],
-      learnerRiasec: {},
-    });
-    expect(out.strengths.length).toBeGreaterThanOrEqual(1);
-    expect(out.timeline.length).toBeGreaterThanOrEqual(1);
-  }, 120000);
-
-  it("generate-course returns exactly the requested count", async () => {
-    const out = await runCourseQuestions(transport(), live("seniorEducator.generate-course"), meter(), {
-      courseName: "Python Basics",
-      level: "Beginner",
-      questionCount: 2,
-    });
-    expect(out.questions).toHaveLength(2);
-  }, 120000);
-
-  it("grade-submission returns a validated decision", async () => {
-    const out = await runGradeSubmission(transport(), live("seniorEducator.grade-submission"), meter(), {
-      artifactId: "golden-1",
-      artifactType: "final",
-      passingScore: 60,
-      totalScore: 100,
-      questions: [{ id: "q1", title: "Report", description: "Q1", responseType: "text" }],
-      answers: [{ questionId: "q1", textResponse: "Revenue was 100 and costs were 40." }],
-      attemptNo: 1,
-      evaluationContext: {},
-    });
-    expect(["pass", "revise_and_resubmit", "human_review"]).toContain(out.decision);
-    expect(typeof out.overallScore).toBe("number");
-  }, 180000);
 
   it("summarize-video returns summary, chapters and flagged outputs", async () => {
     const out = await runSummarizeVideo(transport(), live("seniorEducator.summarize-video"), meter(), {

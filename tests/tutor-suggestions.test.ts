@@ -117,9 +117,9 @@ describe("tutor-suggestions dispatch", () => {
   it("executes the planned task, not just any admitted feature", async () => {
     const { educatorManifest } = await import("../src/agents/senior-educator/manifest.js");
     const prevSuggest = educatorManifest.features["suggest"].enabled;
-    const prevGrowth = educatorManifest.features["growth-plan"].enabled;
+    const prevVideo = educatorManifest.features["summarize-video"].enabled;
     educatorManifest.features["suggest"].enabled = true;
-    educatorManifest.features["growth-plan"].enabled = true;
+    educatorManifest.features["summarize-video"].enabled = true;
     try {
       const secret = "suggest-secret-min-32-chars-000000";
       const assertion = await signAssertion(secret, {
@@ -135,7 +135,7 @@ describe("tutor-suggestions dispatch", () => {
       // Planner returns a valid-but-wrong task: must fail, never run suggest.
       const wrongPlan = JSON.stringify({
         kind: "delegate",
-        tasks: [{ id: "t1", agentId: "senior-educator", feature: "growth-plan", input: {}, dependsOn: [] }],
+        tasks: [{ id: "t1", agentId: "senior-educator", feature: "summarize-video", input: {}, dependsOn: [] }],
         synthesis: "single",
       });
       await expect(
@@ -163,7 +163,7 @@ describe("tutor-suggestions dispatch", () => {
       ).rejects.toMatchObject({ code: "INVALID_MODEL_OUTPUT" });
     } finally {
       educatorManifest.features["suggest"].enabled = prevSuggest;
-      educatorManifest.features["growth-plan"].enabled = prevGrowth;
+      educatorManifest.features["summarize-video"].enabled = prevVideo;
     }
   });
 });

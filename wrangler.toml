@@ -6,7 +6,7 @@ compatibility_date = "2026-06-08"
 compatibility_flags = ["nodejs_compat"]
 
 [dev]
-port = 9005
+port = 9025
 inspector_port = 9231
 
 [observability]
@@ -31,18 +31,6 @@ class_name = "BudgetLedger"
 [[durable_objects.bindings]]
 name = "RATE_LIMITER"
 class_name = "RateLimiter"
-
-# Durable AI jobs (Batch D). Declared but unscheduled until features enable:
-# no caller schedules work until its manifest entry flips at activation.
-[[workflows]]
-name = "analysis-workflow"
-binding = "ANALYSIS_WORKFLOW"
-class_name = "AnalysisWorkflow"
-
-[[workflows]]
-name = "artifact-evaluation-workflow"
-binding = "ARTIFACT_WORKFLOW"
-class_name = "ArtifactEvaluationWorkflow"
 
 [[services]]
 binding = "EMBEDDING_SERVICE"
@@ -69,4 +57,3 @@ dead_letter_queue = "ai-usage-dlq"
 # Secrets (never committed; local values go in .dev.vars, never real credentials):
 #   OPENROUTER_API_KEY - provider credential, worker-owned after cutover
 #   AI_ASSERT_SECRET   - HMAC for Pages→Worker assertions
-#   AI_INTERNAL_SECRET - HMAC for Worker→Pages internal gateway

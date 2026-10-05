@@ -81,26 +81,14 @@ describe("admission", () => {
     expect(second.executionId).toBe(first.executionId);
   });
 
-  it("admits the enabled role-overview feature with a valid contract", async () => {
+  it("denies the removed role-overview feature as unknown", async () => {
     const assertion = await signAssertion(SECRET, { ...BASE_CLAIMS, action: "careerTalentStrategist.role-overview" });
-    const fallback = {
-      responsibilities: ["Manage care"],
-      demandDescription: "Steady demand.",
-      demandLevel: "High",
-      demandPercentage: 75,
-      careerProgression: [{ title: "Nurse", yearsExperience: "0-2 yrs" }],
-      learningRoadmap: [{ month: "Month 1-2", title: "Basics", description: "Learn", tasks: ["Study"] }],
-      recommendedCourses: [{ title: "C", description: "d", duration: "4 weeks", level: "Beginner", skills: ["s"] }],
-      freeResources: [{ title: "R", description: "d", type: "Documentation", url: "https://x" }],
-      actionItems: [{ title: "Apply", description: "Send applications" }],
-      suggestedProjects: [{ title: "P", description: "d", difficulty: "Beginner", skills: ["s"], estimatedTime: "1 week" }],
-    };
-    const admission = await admitCareerChat(
-      deps(fakeStores()),
-      body(assertion, { feature: "role-overview", input: { roleName: "Nurse", clusterTitle: "Care", fallback } }),
-    );
-    expect(admission.duplicate).toBe(false);
-    expect(admission.budgetCapTokens).toBe(8000);
+    await expect(
+      admitCareerChat(
+        deps(fakeStores()),
+        body(assertion, { feature: "role-overview", input: { roleName: "Nurse", clusterTitle: "Care" } }),
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
   });
 
   it("rejects reused operation ids with changed requests", async () => {

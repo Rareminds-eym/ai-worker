@@ -16,9 +16,6 @@ import { WorkerError } from "./errors.js";
 export interface OrchestratorDispatchDeps extends AdmissionDeps, FinalizeDeps {
   transport: import("../integrations/llm/client.js").ModelTransport;
   traceId: () => string;
-  /** Reserved for future task executors needing Pages/internal services. Unused in v1. */
-  internalSecret?: string;
-  internalBaseUrl?: string;
   /** Reserved for future task executors needing RAG retrieval. Unused in v1. */
   embedding?: import("../services/embeddingClient.js").EmbeddingBinding;
 }

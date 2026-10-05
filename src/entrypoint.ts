@@ -1,17 +1,9 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { CancelExecutionInputSchema, ExecutionEnvelopeSchema } from "@rareminds-eym/ai-protocol";
 import type {
-  AiJobAccepted,
   AiResult,
-  AptitudeQuestionsOutput,
-  CourseQuestionsOutput,
   ExecutionStatus,
-  GrowthPlanOutput,
   KeywordsOutput,
-  KnowledgeQuestionsOutput,
-  ProgramPathsOutput,
-  RoleOverviewOutput,
-  StreamingAptitudeOutput,
   SummarizeVideoOutput,
   TutorSuggestionsOutput,
 } from "@rareminds-eym/ai-protocol";
@@ -103,22 +95,15 @@ async function controlContext(
  * above — never class members that would stay callable at runtime.
  */
 export class AiService extends WorkerEntrypoint<Env> {
-  careerTalentStrategist(request: unknown): Promise<Response | AiResult<KeywordsOutput> | AiResult<RoleOverviewOutput>> {
+  careerTalentStrategist(request: unknown): Promise<Response | AiResult<KeywordsOutput>> {
     return dispatchCareerChat(depsFromEnv(this.env), request);
   }
 
   seniorEducator(
     request: unknown,
   ): Promise<
-    | AiResult<GrowthPlanOutput>
-    | AiResult<ProgramPathsOutput>
     | AiResult<TutorSuggestionsOutput>
-    | AiResult<CourseQuestionsOutput>
-    | AiResult<AptitudeQuestionsOutput>
-    | AiResult<KnowledgeQuestionsOutput>
-    | AiResult<StreamingAptitudeOutput>
     | AiResult<SummarizeVideoOutput>
-    | AiJobAccepted
     | Response
     | DuplicatePointer
   > {
@@ -126,11 +111,7 @@ export class AiService extends WorkerEntrypoint<Env> {
     return dispatchEducator(
       {
         ...deps,
-        internalSecret: this.env.AI_INTERNAL_SECRET ?? "",
-        internalBaseUrl: this.env.SKILLPASSPORT_INTERNAL_URL ?? "",
         embedding: this.env.EMBEDDING_SERVICE as EmbeddingBinding | undefined,
-        analysisWorkflow: this.env.ANALYSIS_WORKFLOW,
-        artifactWorkflow: this.env.ARTIFACT_WORKFLOW,
       },
       request,
     );
@@ -146,8 +127,6 @@ export class AiService extends WorkerEntrypoint<Env> {
     return dispatchOrchestrator(
       {
         ...deps,
-        internalSecret: this.env.AI_INTERNAL_SECRET ?? "",
-        internalBaseUrl: this.env.SKILLPASSPORT_INTERNAL_URL ?? "",
         embedding: this.env.EMBEDDING_SERVICE as EmbeddingBinding | undefined,
       },
       request,

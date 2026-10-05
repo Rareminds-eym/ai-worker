@@ -1,10 +1,10 @@
 import { WorkerError } from "../../gateway/errors.js";
 
-/** Career Talent Strategist v1. `chat`, `keywords` and `role-overview` are enabled; the rest stay dormant. */
+/** Career Talent Strategist v1. `chat` and `keywords` are enabled; the rest stay dormant. */
 export const CAREER_AGENT_ID = "career-talent-strategist" as const;
 export const CAREER_AGENT_VERSION = "1.0.0" as const;
 
-export type CareerFeatureName = "chat" | "role-overview" | "keywords";
+export type CareerFeatureName = "chat" | "keywords";
 
 export interface FeaturePolicy {
   enabled: boolean;
@@ -34,7 +34,6 @@ export const careerManifest: AgentManifest = {
     // Both were audited and are deterministic Pages-side logic with no LLM
     // call (script-based resume parsing; vector-RPC + math job matching).
     // They stay in SkillPassport permanently; the worker never serves them.
-    "role-overview": { enabled: true, budgetCapTokens: 8000, timeoutMs: 120000, stream: false },
     keywords: { enabled: true, budgetCapTokens: 2000, timeoutMs: 60000, stream: false },
   },
   allowedAgents: [],

@@ -14,25 +14,27 @@ describe("action registry", () => {
   });
 
   it("scopes educator features by product", () => {
-    // LTE reaches exactly its evaluation feature.
-    expect(resolveAction("lte", "seniorEducator", "grade-submission")).toMatchObject({
-      agentId: "senior-educator",
-      feature: "grade-submission",
-    });
+    // LTE reaches no seniorEducator features (evaluation removed with the assessment strip).
+    expect(() => resolveAction("lte", "seniorEducator", "grade-submission")).toThrowError(WorkerError);
     expect(() => resolveAction("lte", "seniorEducator", "analyze")).toThrowError(WorkerError);
-    expect(() => resolveAction("lte", "seniorEducator", "chat")).toThrowError(WorkerError);
-    // SkillPassport reaches every educator feature except LTE-only grading.
-    expect(resolveAction("skillpassport", "seniorEducator", "analyze").agentId).toBe("senior-educator");
-    expect(() => resolveAction("skillpassport", "seniorEducator", "grade-submission")).toThrowError(WorkerError);
-    expect(() => resolveAction("nope", "seniorEducator", "analyze")).toThrowError(WorkerError);
+    expect(() => resolveAction("lte", "seniorEducator", "suggest")).toThrowError(WorkerError);
+    // SkillPassport reaches exactly the kept educator features.
+    for (const feature of ["suggest", "tutor-chat", "summarize-video", "generate-material"]) {
+      expect(resolveAction("skillpassport", "seniorEducator", feature).agentId).toBe("senior-educator");
+    }
+    // Removed assessment features are unknown everywhere.
+    for (const feature of ["analyze", "grade-submission", "growth-plan", "program-paths", "generate-course", "generate-aptitude", "generate-knowledge", "generate-aptitude-stream"]) {
+      expect(() => resolveAction("skillpassport", "seniorEducator", feature)).toThrowError(WorkerError);
+    }
+    expect(() => resolveAction("nope", "seniorEducator", "suggest")).toThrowError(WorkerError);
   });
 });
 
 describe("manifest policy", () => {
-  it("enables chat, keywords and role-overview and keeps the rest dormant", () => {
+  it("enables chat and keywords and keeps the rest dormant", () => {
     expect(getFeaturePolicy("chat").enabled).toBe(true);
     expect(getFeaturePolicy("keywords").enabled).toBe(true);
-    expect(getFeaturePolicy("role-overview").enabled).toBe(true);
+    expect(() => getFeaturePolicy("role-overview")).toThrowError(WorkerError);
     expect(() => getFeaturePolicy("nope")).toThrowError(WorkerError);
   });
 });

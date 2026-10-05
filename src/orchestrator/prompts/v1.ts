@@ -48,12 +48,12 @@ export const V1_ELIGIBLE = [
   },
 ];
 
-/** Educator catalogue for bounded features (growth-plan, program-paths, analyze, suggest, tutor-chat, generate-course, generate-aptitude, generate-knowledge, generate-aptitude-stream, summarize-video, grade-submission, generate-material). */
+/** Educator catalogue for bounded features (suggest, tutor-chat, summarize-video, generate-material). */
 export const EDUCATOR_ELIGIBLE: RouterCatalogueEntry[] = [
   {
     agentId: "senior-educator",
     version: "1.0.0",
-    useWhen: "assessment analysis and education tasks",
-    features: ["growth-plan", "program-paths", "analyze", "suggest", "tutor-chat", "generate-course", "generate-aptitude", "generate-knowledge", "generate-aptitude-stream", "summarize-video", "grade-submission", "generate-material"],
+    useWhen: "education tasks",
+    features: ["suggest", "tutor-chat", "summarize-video", "generate-material"],
   },
 ];

@@ -97,32 +97,4 @@ describe.skipIf(!LIVE)("career chat goldens (live model)", () => {
     expect(m.calls.length).toBeGreaterThan(0);
   }, 90000);
 
-  it("role-overview returns a fully populated report", async () => {
-    const { runRoleOverview } = await import("../../src/agents/career-talent-strategist/role-overview.js");
-    const m = meter();
-    const out = await runRoleOverview(
-      transport(),
-      { ...policy, maxTokens: 4000, temperature: 0.7 },
-      m,
-      {
-        roleName: "Nurse",
-        clusterTitle: "Healthcare",
-        fallback: {
-          responsibilities: ["Manage care", "Manage records", "Manage teams"],
-          demandDescription: "Steady demand.",
-          demandLevel: "High",
-          demandPercentage: 75,
-          careerProgression: [{ title: "Nurse", yearsExperience: "0-2 yrs" }],
-          learningRoadmap: [{ month: "Month 1-2", title: "Basics", description: "Learn", tasks: ["Study"] }],
-          recommendedCourses: [{ title: "C", description: "d", duration: "4 weeks", level: "Beginner", skills: ["s"] }],
-          freeResources: [{ title: "R", description: "d", type: "Documentation", url: "https://x" }],
-          actionItems: [{ title: "Apply", description: "Send applications" }],
-          suggestedProjects: [{ title: "P", description: "d", difficulty: "Beginner", skills: ["s"], estimatedTime: "1 week" }],
-        },
-      },
-    );
-    expect(out.responsibilities.length).toBe(3);
-    expect(out.demandPercentage).toBeGreaterThanOrEqual(0);
-    expect(m.calls.length).toBeGreaterThan(0);
-  }, 120000);
 });

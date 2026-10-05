@@ -1,7 +1,6 @@
-import type { AiResult, CareerRequest, KeywordsOutput, RoleOverviewOutput } from "@rareminds-eym/ai-protocol";
+import type { AiResult, CareerRequest, KeywordsOutput } from "@rareminds-eym/ai-protocol";
 import { runChatTurn } from "../agents/career-talent-strategist/index.js";
 import { runKeywords } from "../agents/career-talent-strategist/keywords.js";
-import { runRoleOverview } from "../agents/career-talent-strategist/role-overview.js";
 import { POLICY } from "../config/policy.js";
 import type { Meter, ModelPolicy, ModelTransport } from "../integrations/llm/client.js";
 import { planTurn } from "../orchestrator/index.js";
@@ -22,7 +21,7 @@ export interface DispatchDeps extends AdmissionDeps, FinalizeDeps {
 }
 
 function policyFor(
-  action: "careerTalentStrategist.chat" | "careerTalentStrategist.keywords" | "careerTalentStrategist.role-overview",
+  action: "careerTalentStrategist.chat" | "careerTalentStrategist.keywords",
 ): ModelPolicy {
   const policy = POLICY[action];
   if (!policy) throw new WorkerError("INTERNAL_ERROR", `Missing policy for ${action}`);
@@ -41,11 +40,8 @@ function policyFor(
  * chat task, which dispatch then (correctly) rejects — a guaranteed
  * live failure with zero model-fault involved.
  */
-function catalogueFor(feature: "keywords" | "role-overview"): RouterCatalogueEntry[] {
-  const useWhen =
-    feature === "keywords"
-      ? "domain keyword generation for a field of study"
-      : "comprehensive role overview generation for a named role";
+function catalogueFor(feature: "keywords"): RouterCatalogueEntry[] {
+  const useWhen = "domain keyword generation for a field of study";
   return [{ agentId: CAREER_AGENT_ID, version: CAREER_AGENT_VERSION, useWhen, features: [feature] }];
 }
 
@@ -109,70 +105,6 @@ async function dispatchKeywords(
 }
 
 /**
- * Bounded role-overview pipeline: same admission/planning discipline,
- * single validated task, merged typed result. Dormant until the manifest
- * enables it. Static fallback stays in Pages: on typed failure the adapter
- * applies `getFallbackRoleOverview`, exactly as the source handler does.
- */
-async function dispatchRoleOverview(
-  deps: DispatchDeps,
-  admission: {
-    executionId: string;
-    requestId: string;
-    budgetCapTokens: number;
-  },
-  traceId: string,
-  meter: ReturnType<typeof createMeter>,
-  modelMeter: Meter,
-  input: { roleName: string; clusterTitle: string; fallback: RoleOverviewOutput },
-): Promise<AiResult<RoleOverviewOutput>> {
-  const policy = policyFor("careerTalentStrategist.role-overview");
-  const fail = async (err: unknown): Promise<never> => {
-    await finalizeExecution(deps, admission.executionId, {
-      state: "failed",
-      usage: meter,
-      requestId: admission.requestId,
-      traceId,
-    });
-    throw err;
-  };
-  let plan;
-  try {
-    plan = await planTurn(deps.transport, policy, modelMeter, {
-      message: `Describe the ${input.roleName} role in the ${input.clusterTitle} cluster.`,
-      conversationId: "00000000-0000-0000-0000-000000000000",
-      remainingTokens: admission.budgetCapTokens,
-    }, catalogueFor("role-overview"));
-  } catch (err) {
-    return fail(err);
-  }
-  try {
-    validatePlan(plan, { maxHops: 1, eligible: catalogueFor("role-overview") });
-  } catch (err) {
-    return fail(err);
-  }
-  if (plan.kind !== "delegate" || plan.tasks.length !== 1 || plan.tasks[0]?.feature !== "role-overview") {
-    return fail(new WorkerError("INVALID_MODEL_OUTPUT", "Planner did not produce the role-overview task"));
-  }
-  try {
-    const data = await runRoleOverview(deps.transport, policy, modelMeter, {
-      roleName: input.roleName,
-      clusterTitle: input.clusterTitle,
-      fallback: input.fallback,
-    });
-    await finalizeExecution(deps, admission.executionId, {
-      state: "completed",
-      usage: meter,
-      requestId: admission.requestId,
-      traceId,
-    });
-    return { ok: true, data, requestId: admission.requestId, traceId };
-  } catch (err) {
-    return fail(err);
-  }
-}
-
-/**
  * Career chat pipeline: admit -> plan (single career task) -> stream answer
  * -> settle at terminal event. Duplicates return the prior execution id
  * without spending; Pages re-polls status for the actual result.
@@ -180,7 +112,7 @@ async function dispatchRoleOverview(
 export async function dispatchCareerChat(
   deps: DispatchDeps,
   body: unknown,
-): Promise<Response | AiResult<KeywordsOutput> | AiResult<RoleOverviewOutput>> {
+): Promise<Response | AiResult<KeywordsOutput>> {
   const admission = await admitCareerChat(deps, body);
   const traceId = deps.traceId();
   const meter = createMeter();
@@ -203,13 +135,6 @@ export async function dispatchCareerChat(
   }
   if (request.feature === "keywords") {
     return dispatchKeywords(deps, admission, traceId, meter, modelMeter, request.input as { field: string });
-  }
-  if (request.feature === "role-overview") {
-    return dispatchRoleOverview(deps, admission, traceId, meter, modelMeter, {
-      roleName: request.input.roleName,
-      clusterTitle: request.input.clusterTitle,
-      fallback: request.input.fallback,
-    });
   }
   if (request.feature !== "chat") {
     throw new WorkerError("INVALID_INPUT", "Chat input required");
