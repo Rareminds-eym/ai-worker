@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SseDecoder } from "../src/integrations/llm/streamDecoder.js";
 import { toProviderError, withRetry } from "../src/integrations/llm/retryPolicy.js";
-import { openRouterTransport } from "../src/integrations/llm/openRouterAdapter.js";
-import { OPENROUTER_API_URL } from "../src/config/policy.js";
 import { WorkerError } from "../src/gateway/errors.js";
 
 describe("retry policy", () => {
@@ -30,39 +28,6 @@ describe("retry policy", () => {
       ),
     ).rejects.toBeInstanceOf(WorkerError);
     expect(logic).toBe(1);
-  });
-});
-
-describe("provider transport", () => {
-  it("posts exactly once to the chat-completions endpoint", async () => {
-    const seen: string[] = [];
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async (url: unknown) => {
-      seen.push(String(url));
-      return {
-        ok: true,
-        json: async () => ({
-          choices: [{ message: { content: "hi" } }],
-          usage: { prompt_tokens: 3, completion_tokens: 1 },
-        }),
-      };
-    }) as typeof fetch;
-    try {
-      const transport = openRouterTransport(
-        { apiKey: "k", siteUrl: "https://x.test", siteName: "t" },
-        OPENROUTER_API_URL,
-      );
-      const out = await transport.complete("m", [{ role: "user", content: "hi" }], {
-        models: ["m"],
-        maxTokens: 10,
-        temperature: 0,
-        timeoutMs: 1000,
-      });
-      expect(out.text).toBe("hi");
-      expect(seen).toEqual(["https://openrouter.ai/api/v1/chat/completions"]);
-    } finally {
-      globalThis.fetch = realFetch;
-    }
   });
 });
 

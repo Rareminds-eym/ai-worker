@@ -101,7 +101,7 @@ describe("tutor-chat runner", () => {
 
   it("pins the single-model source policy", () => {
     expect(POLICY["seniorEducator.tutor-chat"]).toMatchObject({
-      models: ["openai/gpt-4o-mini"],
+      models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
       maxOutputTokens: 500,
     });
   });

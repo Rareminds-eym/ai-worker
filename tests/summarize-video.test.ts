@@ -96,7 +96,7 @@ describe("video-summary prompt pack", () => {
 describe("summarize-video runner", () => {
   it("pins the source model chain and temperature", () => {
     expect(POLICY["seniorEducator.summarize-video"]).toMatchObject({
-      models: ["google/gemini-2.0-flash-001", "openai/gpt-4o-mini"],
+      models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
       maxOutputTokens: 4000,
       temperature: 0.3,
     });

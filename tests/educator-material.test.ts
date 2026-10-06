@@ -166,9 +166,9 @@ describe("educator-material runner", () => {
     executionId: "e-m",
   };
 
-  it("pins the single-model source policy", () => {
-    expect(POLICY["seniorEducator.generate-material"]).toMatchObject({
-      models: ["openai/gpt-4o-mini"],
+it("pins the Cloudflare source policy", () => {
+expect(POLICY["seniorEducator.generate-material"]).toMatchObject({
+models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
       maxOutputTokens: 2000,
     });
   });

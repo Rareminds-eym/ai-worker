@@ -38,12 +38,10 @@ describe("tutor-suggestions parser (source mirror)", () => {
 describe("tutor-suggestions runner", () => {
   it("pins the source default model policy", () => {
     expect(POLICY["seniorEducator.suggest"]).toMatchObject({
-      models: [
-        "openai/gpt-3.5-turbo",
-        "openai/gpt-4o-mini",
-        "google/gemini-2.0-flash-001",
-        "meta-llama/llama-3.2-3b-instruct:free",
-      ],
+models: [
+"@cf/zai-org/glm-4.7-flash",
+"@cf/nvidia/nemotron-3-120b-a12b",
+],
       maxOutputTokens: 500,
       temperature: 0.7,
     });

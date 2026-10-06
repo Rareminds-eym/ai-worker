@@ -30,9 +30,9 @@ describe("keywords prompt pack", () => {
     expect(messages[1]?.content).toContain("Certifications and qualifications");
   });
 
-  it("pins the source policy (single primary model, 500 tokens, 0.3)", () => {
-    const entry = POLICY["careerTalentStrategist.keywords"];
-    expect(entry?.models).toEqual(["openai/gpt-3.5-turbo"]);
+it("pins the source policy (GLM/Nemotron chain, 500 tokens, 0.3)", () => {
+const entry = POLICY["careerTalentStrategist.keywords"];
+expect(entry?.models).toEqual(["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"]);
     expect(entry?.maxOutputTokens).toBe(500);
     expect(entry?.temperature).toBe(0.3);
   });

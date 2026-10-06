@@ -7,6 +7,9 @@ export interface EmbeddingBinding {
 export const EXPECTED_DIMENSIONS = 1536;
 export const EXPECTED_MODEL = "google/gemini-embedding-2-preview";
 export const EXPECTED_MODEL_VERSION = "1";
+/** Stage F: BGE-M3 text space served by embedding-worker after cutover. */
+export const CLOUDFLARE_DIMENSIONS = 1024;
+export const CLOUDFLARE_MODEL = "@cf/baai/bge-m3";
 export const MAX_EMBED_CHARS = 10000;
 
 /**
@@ -29,8 +32,8 @@ export async function embedText(
   const meta = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
   const modelMeta = meta ? (meta.model as string | undefined) ?? (meta.model_name as string | undefined) ?? (meta.embedding_model as string | undefined) : undefined;
   const versionMeta = meta ? (meta.version as string | undefined) ?? (meta.model_version as string | undefined) : undefined;
-  if (modelMeta && modelMeta !== EXPECTED_MODEL) {
-    throw new WorkerError("INVALID_MODEL_OUTPUT", `Embedding model mismatch: expected ${EXPECTED_MODEL}, got ${modelMeta}`);
+  if (modelMeta && modelMeta !== EXPECTED_MODEL && modelMeta !== CLOUDFLARE_MODEL) {
+    throw new WorkerError("INVALID_MODEL_OUTPUT", `Embedding model mismatch: expected ${EXPECTED_MODEL} or ${CLOUDFLARE_MODEL}, got ${modelMeta}`);
   }
   if (versionMeta && versionMeta !== EXPECTED_MODEL_VERSION) {
     console.warn(JSON.stringify({ level: "warn", kind: "embedding-version-mismatch", expected: EXPECTED_MODEL_VERSION, got: versionMeta }));
@@ -40,8 +43,8 @@ export async function embedText(
     console.warn(JSON.stringify({ level: "warn", kind: "embedding-task-type", taskType }));
   }
   const vector = Array.isArray(raw) ? raw : (raw as { embedding: number[] }).embedding;
-  if (!Array.isArray(vector) || vector.length !== EXPECTED_DIMENSIONS) {
-    throw new WorkerError("INVALID_MODEL_OUTPUT", `Embedding has unexpected dimensions: expected ${EXPECTED_DIMENSIONS}, got ${Array.isArray(vector) ? vector.length : "non-array"}`);
+  if (!Array.isArray(vector) || (vector.length !== EXPECTED_DIMENSIONS && vector.length !== CLOUDFLARE_DIMENSIONS)) {
+    throw new WorkerError("INVALID_MODEL_OUTPUT", `Embedding has unexpected dimensions: expected ${EXPECTED_DIMENSIONS} or ${CLOUDFLARE_DIMENSIONS}, got ${Array.isArray(vector) ? vector.length : "non-array"}`);
   }
   if (!vector.every((v) => typeof v === "number" && Number.isFinite(v))) {
     throw new WorkerError("INVALID_MODEL_OUTPUT", "Embedding contains non-finite values");

@@ -85,7 +85,7 @@ async function* streamMessages(
  * single-pass streamed generation (worksheet or lesson plan, 2000-token
  * educator override) or the two-pass lesson-plan path (silent 800-token
  * outline, then the streamed 2000-token final grounded on that outline).
- * Single model (gpt-4o-mini, source parity). Educator gating, the 2-use
+ * Single model (GLM, source parity). Educator gating, the 2-use
  * limit, persistence, title generation and the legacy SSE adapter stay in
  * Pages.
  */

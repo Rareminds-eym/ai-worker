@@ -1,7 +1,10 @@
 export interface Env {
   ENVIRONMENT?: string;
   ALLOWED_ORIGINS?: string;
-  OPENROUTER_API_KEY?: string;
+  /** Workers AI binding for text generation (GLM/Nemotron). Required. */
+  AI: Ai;
+  /** AI Gateway ID for Workers AI observability. Must belong to the worker's account. */
+  AI_GATEWAY_ID?: string;
   /** Shared HMAC secret for Pages-issued execution assertions. */
   AI_ASSERT_SECRET?: string;
   EXECUTION_LEDGER?: DurableObjectNamespace;

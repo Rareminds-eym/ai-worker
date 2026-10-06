@@ -1,29 +1,28 @@
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { openRouterTransport } from "../../src/integrations/llm/openRouterAdapter.js";
 import type { Meter } from "../../src/integrations/llm/client.js";
-import { OPENROUTER_API_URL, OPENROUTER_SITE_NAME, OPENROUTER_SITE_URL, POLICY } from "../../src/config/policy.js";
+import { cloudflareTransport } from "../../src/integrations/llm/cloudflareAdapter.js";
+import { POLICY } from "../../src/config/policy.js";
 import { runTutorSuggestions } from "../../src/agents/senior-educator/tutor-suggestions.js";
 import { runSummarizeVideo } from "../../src/agents/senior-educator/summarize-video.js";
 
 /**
- * Extended live-model goldens (Step-1 campaign). Same double gate as the
- * career harness: run ONLY with AI_GOLDEN_LIVE=1 plus an authorized
- * OPENROUTER_API_KEY. Small synthetic fixtures, cheap models, structural
+ * Extended live-model goldens against real Workers AI (GLM/Nemotron).
+ * Same double gate as the career harness: run ONLY with AI_GOLDEN_LIVE=1
+ * in an authorized environment. Small synthetic fixtures, structural
  * assertions only — a successful runner return already proves strict
  * schema validity, so asserts check discriminant fields, never prose.
  */
-const LIVE =
-  process.env.AI_GOLDEN_LIVE === "1" && typeof process.env.OPENROUTER_API_KEY === "string";
+const LIVE = (() => {
+  try {
+    return (globalThis as { process?: { env?: Record<string, string> } }).process?.env?.AI_GOLDEN_LIVE === "1";
+  } catch {
+    return false;
+  }
+})();
 
 const transport = () =>
-  openRouterTransport(
-    {
-      apiKey: process.env.OPENROUTER_API_KEY ?? "",
-      siteUrl: OPENROUTER_SITE_URL,
-      siteName: OPENROUTER_SITE_NAME,
-    },
-    OPENROUTER_API_URL,
-  );
+  cloudflareTransport({ ai: env.AI, gatewayId: (env as { AI_GATEWAY_ID?: string }).AI_GATEWAY_ID });
 
 const meter = (): Meter => ({ record: () => undefined });
 

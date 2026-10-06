@@ -14,8 +14,7 @@ import type { EmbeddingBinding } from "./services/embeddingClient.js";
 import type { Env } from "./env.js";
 import { dispatchCareerChat } from "./gateway/dispatch.js";
 import type { DispatchDeps } from "./gateway/dispatch.js";
-import { openRouterTransport } from "./integrations/llm/openRouterAdapter.js";
-import { OPENROUTER_API_URL, OPENROUTER_SITE_NAME, OPENROUTER_SITE_URL } from "./config/policy.js";
+import { cloudflareTransport } from "./integrations/llm/cloudflareAdapter.js";
 import { doBudgetStore, doExecutionStore, doRateStore } from "./services/stores.js";
 import { verifyAssertion } from "./security/executionAuth.js";
 import { cancelExecution, getStatus } from "./gateway/status.js";
@@ -23,9 +22,8 @@ import { WorkerError } from "./gateway/errors.js";
 
 function depsFromEnv(env: Env): DispatchDeps {
   const assertSecret = env.AI_ASSERT_SECRET ?? "";
-  const openRouterKey = env.OPENROUTER_API_KEY ?? "";
   if (!assertSecret) throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
-  if (!openRouterKey) throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
+  if (!env.AI) throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
   if (!env.EXECUTION_LEDGER || !env.BUDGET_LEDGER || !env.RATE_LIMITER) {
     throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
   }
@@ -41,10 +39,7 @@ function depsFromEnv(env: Env): DispatchDeps {
     assertSecret,
     newExecutionId: () => crypto.randomUUID(),
     nowMs: () => Date.now(),
-    transport: openRouterTransport(
-      { apiKey: openRouterKey, siteUrl: OPENROUTER_SITE_URL, siteName: OPENROUTER_SITE_NAME },
-      OPENROUTER_API_URL,
-    ),
+    transport: cloudflareTransport({ ai: env.AI, gatewayId: env.AI_GATEWAY_ID }),
     sendUsage,
     traceId: () => crypto.randomUUID(),
   };

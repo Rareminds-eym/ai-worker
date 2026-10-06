@@ -1,21 +1,28 @@
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { ChatEventSchema } from "@rareminds-eym/ai-protocol";
 import { runChatTurn } from "../../src/agents/career-talent-strategist/index.js";
 import { planTurn } from "../../src/orchestrator/index.js";
-import { openRouterTransport } from "../../src/integrations/llm/openRouterAdapter.js";
+import { cloudflareTransport } from "../../src/integrations/llm/cloudflareAdapter.js";
 import type { Meter } from "../../src/integrations/llm/client.js";
-import { OPENROUTER_API_URL, OPENROUTER_SITE_NAME, OPENROUTER_SITE_URL, POLICY } from "../../src/config/policy.js";
+import { POLICY } from "../../src/config/policy.js";
 
 /**
- * Live-model goldens. Double-gated: they run ONLY with an authorized key
- * plus explicit opt-in, so routine CI spends nothing and touches no provider.
- * Set AI_GOLDEN_LIVE=1 with OPENROUTER_API_KEY from an authorized environment.
+ * Live-model goldens against real Workers AI (GLM/Nemotron) + Gateway.
+ * Double-gated: they run ONLY with explicit opt-in, so routine runs
+ * (node AND workers) spend nothing and touch no provider.
+ * Set AI_GOLDEN_LIVE=1 in an authorized environment to enable.
  *
  * Assertions are structural (valid events, non-empty deltas, terminal
  * outcome, usage object presence) — never model prose.
  */
-const LIVE =
-  process.env.AI_GOLDEN_LIVE === "1" && typeof process.env.OPENROUTER_API_KEY === "string";
+const LIVE = (() => {
+  try {
+    return (globalThis as { process?: { env?: Record<string, string> } }).process?.env?.AI_GOLDEN_LIVE === "1";
+  } catch {
+    return false;
+  }
+})();
 
 const policy = {
   models: POLICY["careerTalentStrategist.chat"]?.models ?? [],
@@ -25,14 +32,7 @@ const policy = {
 };
 
 const transport = () =>
-  openRouterTransport(
-    {
-      apiKey: process.env.OPENROUTER_API_KEY ?? "",
-      siteUrl: OPENROUTER_SITE_URL,
-      siteName: OPENROUTER_SITE_NAME,
-    },
-    OPENROUTER_API_URL,
-  );
+  cloudflareTransport({ ai: env.AI, gatewayId: (env as { AI_GATEWAY_ID?: string }).AI_GATEWAY_ID });
 
 const meter = () => {
   const calls: Array<Parameters<Meter["record"]>[0]> = [];
@@ -96,5 +96,4 @@ describe.skipIf(!LIVE)("career chat goldens (live model)", () => {
     expect(out.keywords.length).toBeGreaterThan(0);
     expect(m.calls.length).toBeGreaterThan(0);
   }, 90000);
-
 });

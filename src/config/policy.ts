@@ -21,13 +21,15 @@ export interface ActionPolicy {
 }
 
 export const POLICY: Record<string, ActionPolicy> = {
-  // Mirrors skillpassport MODEL_PROFILES['chat'] exactly (ai-config.ts):
-  // gpt-3.5-turbo -> gpt-4o-mini -> gemini-2.0-flash-001, 500 tokens, 0.7.
-  // The 4000-token budgetCapTokens is a new execution ceiling (spend control),
-  // not a behavior change: model, order, output cap and temperature match.
+  // Stage F cutover (2026-10-06): every chain is now GLM-4.7 Flash default +
+  // Nemotron-3 bounded fallback. Pre-cutover OpenRouter chains are recorded in
+  // git history, not here. Allowances below are starting values pending the
+  // authorized live probe (reasoning-accounting answer).
+  // Mirrors skillpassport output caps/temperatures (ai-config.ts): chat 500
+  // tokens 0.7 within the 4000-token execution ceiling (spend control).
   "careerTalentStrategist.chat": {
     budgetCapTokens: 4000,
-    models: ["openai/gpt-3.5-turbo", "openai/gpt-4o-mini", "google/gemini-2.0-flash-001"],
+    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
     maxOutputTokens: 500,
     temperature: 0.7,
     timeoutMs: 60000,
@@ -35,12 +37,12 @@ export const POLICY: Record<string, ActionPolicy> = {
     featureKey: "career_ai",
     rateLimitPerMin: 60,
   },
-  // Mirrors field-keywords.ts exactly: single primary model (no fallback
-  // chain in source), handler-overridden 500 tokens (not the profile's 300),
-  // temperature 0.3. Dormant until contracted: manifest keeps it disabled.
+  // Cut over: GLM/Nemotron chain replaces the single-model source mirror.
+  // Handler-overridden 500 tokens (not the profile's 300), temperature 0.3.
+  // Dormant until contracted: manifest keeps it disabled.
   "careerTalentStrategist.keywords": {
     budgetCapTokens: 2000,
-    models: ["openai/gpt-3.5-turbo"],
+    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
     maxOutputTokens: 500,
     temperature: 0.3,
     timeoutMs: 60000,
@@ -48,17 +50,12 @@ export const POLICY: Record<string, ActionPolicy> = {
     featureKey: "career_ai",
     rateLimitPerMin: 60,
   },
-  // Mirrors ai-tutor-suggestions.ts: default 4-model chain (handler passes
-  // no models), 500 tokens, 0.7. Lesson/module reads and the static
-  // getDefaultQuestions fallback stay in Pages. Dormant until contracted.
+  // Cut over: GLM/Nemotron chain replaces the 4-model OpenRouter default
+  // (handler passes no models). 500 tokens, 0.7. Lesson/module reads and the
+  // static getDefaultQuestions fallback stay in Pages. Dormant until contracted.
   "seniorEducator.suggest": {
     budgetCapTokens: 3000,
-    models: [
-      "openai/gpt-3.5-turbo",
-      "openai/gpt-4o-mini",
-      "google/gemini-2.0-flash-001",
-      "meta-llama/llama-3.2-3b-instruct:free",
-    ],
+    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
     maxOutputTokens: 500,
     temperature: 0.7,
     timeoutMs: 60000,
@@ -66,14 +63,14 @@ export const POLICY: Record<string, ActionPolicy> = {
     featureKey: "career_ai",
     rateLimitPerMin: 30,
   },
-  // Mirrors ai-tutor-chat.ts learner path: single gpt-4o-mini (no fallback
-  // chain in source), 500-token ceiling with per-phase overrides
+  // Cut over: GLM/Nemotron chain replaces the single-model source mirror.
+  // 500-token ceiling with per-phase overrides
   // (opening 150/0.8, exploring 300/0.7, deep_dive 500/0.6 — applied by the
   // runner within this ceiling). History persistence, role resolution,
   // generation limits and the legacy SSE adapter stay in Pages. Dormant.
   "seniorEducator.tutor-chat": {
     budgetCapTokens: 4000,
-    models: ["openai/gpt-4o-mini"],
+    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
     maxOutputTokens: 500,
     temperature: 0.7,
     timeoutMs: 60000,
@@ -81,16 +78,14 @@ export const POLICY: Record<string, ActionPolicy> = {
     featureKey: "career_ai",
     rateLimitPerMin: 60,
   },
-  // Mirrors video-processing.ts (summary 4000 / quotes 2000 / quiz 3000 /
-  // flashcards 3000, temp 0.3, gemini-2.0-flash-001 → gpt-4o-mini).
-  // Fixed 2026-09-15: gemini-2.0-flash-exp:free 404s on OpenRouter
-  // ("No endpoints found"); pinned to gemini-2.0-flash-001 (free→paid,
-  // approved for this flip). The 16000-token ceiling covers all four calls
+  // Cut over: GLM/Nemotron chain replaces gemini → gpt-4o-mini.
+  // Summary 4000 / quotes 2000 / quiz 3000 / flashcards 3000, temp 0.3.
+  // The 16000-token ceiling covers all four calls
   // plus planning, settled to actuals. Transcription, cache/records, SRT/VTT
   // and waitUntil orchestration stay in Pages.
   "seniorEducator.summarize-video": {
     budgetCapTokens: 16000,
-    models: ["google/gemini-2.0-flash-001", "openai/gpt-4o-mini"],
+    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
     maxOutputTokens: 4000,
     temperature: 0.3,
     timeoutMs: 300000,
@@ -98,8 +93,8 @@ export const POLICY: Record<string, ActionPolicy> = {
     featureKey: "career_ai",
     rateLimitPerMin: 30,
   },
-  // Mirrors ai-tutor-chat.ts educator generation: single gpt-4o-mini (no
-  // fallback chain in source), 2000-token educator override for single-pass
+  // Cut over: GLM/Nemotron chain replaces the single-model source mirror.
+  // 2000-token educator override for single-pass
   // and two-pass final, 800-token silent outline, phase temperature for
   // single-pass (from the full persisted message count), fixed 0.7 for both
   // two-pass calls. The 6000-token ceiling covers outline + final + planning.
@@ -107,7 +102,7 @@ export const POLICY: Record<string, ActionPolicy> = {
   // in Pages. Dormant until contracted.
   "seniorEducator.generate-material": {
     budgetCapTokens: 6000,
-    models: ["openai/gpt-4o-mini"],
+    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
     maxOutputTokens: 2000,
     temperature: 0.7,
     timeoutMs: 300000,
@@ -124,7 +119,7 @@ export const POLICY: Record<string, ActionPolicy> = {
   // config/features.ts. Dormant until the full §3.1 gate evidence exists.
   "orchestrator.assist": {
     budgetCapTokens: 48000,
-    models: ["openai/gpt-4o-mini", "google/gemini-2.0-flash-001"],
+    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
     maxOutputTokens: 1000,
     temperature: 0.3,
     timeoutMs: 60000,
@@ -134,6 +129,3 @@ export const POLICY: Record<string, ActionPolicy> = {
   },
 };
 
-export const OPENROUTER_API_URL = "https://openrouter.ai/api/v1";
-export const OPENROUTER_SITE_URL = "https://skillpassport.rareminds.in";
-export const OPENROUTER_SITE_NAME = "SkillPassport AI Worker";

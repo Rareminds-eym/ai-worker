@@ -44,7 +44,7 @@ describe("front-door static policy", () => {
   it("ships enabled after cutover with planning policy and per-product keys", () => {
     expect(isFrontDoorEnabled()).toBe(true);
     expect(POLICY["orchestrator.assist"]).toMatchObject({
-      models: ["openai/gpt-4o-mini", "google/gemini-2.0-flash-001"],
+      models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
       maxOutputTokens: 1000,
       temperature: 0.3,
     });

@@ -20,8 +20,8 @@ export interface TutorChatTurnInput {
 
 /**
  * Thin tutor runner: role gate, phase resolution, prompt assembly, one
- * streamed model call, protocol framing. Single model (gpt-4o-mini, source
- * parity — no fallback chain); phase parameters override tokens/temperature
+* streamed model call, protocol framing. GLM default with Nemotron fallback;
+* phase parameters override tokens/temperature
  * within the admission ceiling. No tools, no delegation, no database.
  * Pages owns history persistence, role resolution, generation limits and the
  * legacy token/done/error adapter mapping at cutover.

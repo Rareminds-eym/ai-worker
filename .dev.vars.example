@@ -1,4 +1,5 @@
 # Local-only variable NAMES. Never put real credentials here.
 # Copy to .dev.vars (gitignored) and fill in for `wrangler dev`.
-OPENROUTER_API_KEY=dev-only-placeholder
 AI_ASSERT_SECRET=dev-only-placeholder-min-32-chars-long-assert
+# AI Gateway ID for Workers AI observability (text generation).
+AI_GATEWAY_ID=dev-gateway-id
