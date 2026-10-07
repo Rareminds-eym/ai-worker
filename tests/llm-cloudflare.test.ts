@@ -56,6 +56,7 @@ describe("cloudflare adapter request shape", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].inputs).toMatchObject({ max_completion_tokens: 10, temperature: 0, stream: false });
     expect(seen[0].inputs).not.toHaveProperty("max_tokens");
+    expect(seen[0].inputs).toMatchObject({ chat_template_kwargs: { enable_thinking: false } });
     expect(seen[0].options).toEqual({ gateway: { id: "gw-1", skipCache: true } });
   });
 
@@ -165,6 +166,26 @@ describe("cloudflare adapter streaming", () => {
     const transport = cloudflareTransport({ ai: bindingFake(async () => ({ response: "nope" })) });
     await expect(collect(transport)).rejects.toMatchObject({ code: "INVALID_MODEL_OUTPUT" });
   });
+
+  it("converts a mid-stream stall after visible text into PARTIAL, never a lock error", async () => {
+    const enc = new TextEncoder();
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"half"}}]}\n\n'));
+        // Never enqueue again and never close: the reader stalls mid-stream.
+      },
+    });
+    const transport = cloudflareTransport({ ai: bindingFake(async () => stalled) });
+    const seen: string[] = [];
+    await expect(
+      (async () => {
+        for await (const chunk of transport.stream("m", MESSAGES, { ...POLICY_10, timeoutMs: 50 })) {
+          if (chunk.text) seen.push(chunk.text);
+        }
+      })(),
+    ).rejects.toMatchObject({ code: "PARTIAL_MODEL_OUTPUT" });
+    expect(seen).toEqual(["half"]);
+  }, 10000);
 });
 
 describe("partial-stream failure is never followed by another model", () => {

@@ -15,6 +15,7 @@ import { runSummarizeVideo } from "../../src/agents/senior-educator/summarize-vi
  */
 const LIVE = (() => {
   try {
+    if ((env as { AI_GOLDEN_LIVE?: string }).AI_GOLDEN_LIVE === "1") return true;
     return (globalThis as { process?: { env?: Record<string, string> } }).process?.env?.AI_GOLDEN_LIVE === "1";
   } catch {
     return false;

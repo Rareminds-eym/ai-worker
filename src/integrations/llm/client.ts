@@ -8,6 +8,13 @@ export interface ModelPolicy {
   maxTokens: number;
   temperature: number;
   timeoutMs: number;
+  /**
+   * Model-internal thinking. Default false: all current actions are
+   * instruction/JSON tasks where thinking burns the completion budget
+   * (provider counts reasoning inside max_completion_tokens) and leaves
+   * content null. Enable per-action only with evaluation evidence.
+   */
+  thinking?: boolean;
 }
 
 export interface ModelUsage {

@@ -9,7 +9,11 @@ export default defineConfig({
       // (wrangler.toml -> service "embedding-api"). Runtime ledger tests
       // never call it; miniflare just needs the service to exist at
       // startup. Production wiring is unchanged.
-      miniflare: {        workers: [
+      miniflare: {
+        // Forward the golden opt-in flag (default empty = goldens skip).
+        // Never set to "1" in CI or commits.
+        vars: { AI_GOLDEN_LIVE: process.env.AI_GOLDEN_LIVE ?? "" },
+        workers: [
           {
             name: "embedding-api",
             modules: true,

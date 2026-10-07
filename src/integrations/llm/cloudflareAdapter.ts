@@ -55,6 +55,12 @@ function toUsage(usage?: BindingUsage): ModelUsage | null {
  * fields are dropped here and must never reach logs, JSON parsing or UI.
  * Tolerates the native binding shape and the OpenAI-compatible shape so the
  * same adapter can front a Cloudflare-only REST transport later.
+ *
+ * Reasoning-model note (probe-verified): with thinking enabled the provider
+ * returns content=null and puts everything in reasoning_content while burning
+ * the completion budget. All current actions run with thinking disabled (see
+ * ModelPolicy.thinking), so a null content is genuinely empty output — never
+ * fall back to reasoning text here.
  */
 function extractText(json: BindingResponse): string | null {
   if (typeof json.response === "string") return json.response;
@@ -113,7 +119,13 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
     async complete(model, messages: ChatMessage[], policy: ModelPolicy) {
       const raw = await runWithRetry(
         model,
-        { messages, max_completion_tokens: policy.maxTokens, temperature: policy.temperature, stream: false },
+        {
+          messages,
+          max_completion_tokens: policy.maxTokens,
+          temperature: policy.temperature,
+          stream: false,
+          chat_template_kwargs: { enable_thinking: policy.thinking ?? false },
+        },
         policy,
       );
       if (!isRecord(raw)) throw new WorkerError("INVALID_MODEL_OUTPUT", "Empty provider response");
@@ -133,7 +145,13 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
     async *stream(model, messages: ChatMessage[], policy: ModelPolicy): AsyncIterable<StreamChunk> {
       const raw = await runWithRetry(
         model,
-        { messages, max_completion_tokens: policy.maxTokens, temperature: policy.temperature, stream: true },
+        {
+          messages,
+          max_completion_tokens: policy.maxTokens,
+          temperature: policy.temperature,
+          stream: true,
+          chat_template_kwargs: { enable_thinking: policy.thinking ?? false },
+        },
         policy,
       );
       if (!(raw instanceof ReadableStream)) {
@@ -174,12 +192,25 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         // Transport/retryable failures before visible text stay advanceable;
         // anything after visible text must surface as a partial failure so the
         // runner cannot concatenate a second model's restarted answer.
+        // Cancel first: withDeadline is a timeout race, so a timed-out read
+        // may still be pending — releaseLock would throw and mask the real
+        // error. Cancel settles pending reads; the guarded release below
+        // can never replace the thrown failure.
+        try {
+          await reader.cancel();
+        } catch {
+          // Cancel is best-effort; the original error still propagates.
+        }
         if (emittedText && (isRetryable(err) || (err instanceof WorkerError && err.code === "INVALID_MODEL_OUTPUT"))) {
           throw new WorkerError("PARTIAL_MODEL_OUTPUT", err instanceof Error ? err.message : "Partial stream");
         }
         throw err;
       } finally {
-        reader.releaseLock();
+        try {
+          reader.releaseLock();
+        } catch {
+          // Lock release must never mask the streamed failure above.
+        }
       }
     },
   };
