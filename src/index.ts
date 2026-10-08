@@ -31,7 +31,17 @@ export default {
     }
     const store = doExecutionStore(env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("v1")));
     await handleUsageBatch(
-      { execStore: store, nowMs: () => Date.now() },
+      {
+        execStore: store,
+        nowMs: () => Date.now(),
+        // Credit settlement wiring: present only when both the Gateway
+        // reader and the SSO wallet are bound. Absent → credit outbox
+        // events fail loudly (misconfiguration pages, spend never leaks).
+        credit:
+          env.AI && env.SSO_SERVICE
+            ? { ai: env.AI, gatewayId: env.AI_GATEWAY_ID, sso: env.SSO_SERVICE }
+            : undefined,
+      },
       batch.messages.map((m) => ({
         body: m.body,
         ack: () => m.ack(),

@@ -14,10 +14,20 @@ import { createMeter, finalizeExecution } from "./finalizeExecution.js";
 import type { FinalizeDeps } from "./finalizeExecution.js";
 import { toSseResponse } from "./streamSession.js";
 import { WorkerError } from "./errors.js";
+import { cloudflareTransport } from "../integrations/llm/cloudflareAdapter.js";
+import type { WorkersAiBinding } from "../integrations/llm/cloudflareAdapter.js";
+import type { CreditFallbackGate } from "../integrations/llm/runner.js";
+import { createCreditRecorder } from "../credit/invocationRecorder.js";
 
 export interface DispatchDeps extends AdmissionDeps, FinalizeDeps {
   transport: ModelTransport;
   traceId: () => string;
+  /**
+   * Raw Workers AI binding for rebuilding a credit-tracked transport after
+   * admission. Required when a chat admission carries credit context.
+   */
+  aiBinding?: WorkersAiBinding;
+  gatewayId?: string;
 }
 
 function policyFor(
@@ -129,6 +139,60 @@ export async function dispatchCareerChat(
     );
   }
 
+  // Credit-tracked transport: every model attempt under this turn (plan +
+  // answer, all models, all retries) registers a durable invocation before
+  // dispatch. Non-credit paths keep the shared transport untouched.
+  let transport = deps.transport;
+  let creditGate: CreditFallbackGate | undefined;
+  if (admission.credit) {
+    if (!deps.aiBinding) {
+      throw new WorkerError("INTERNAL_ERROR", "AI binding not wired for credit tracking");
+    }
+    // NB: deps.credit is the SSO wallet binding; admission.credit is the
+    // admitted operation context. Both are required here by construction.
+    const wallet = deps.credit;
+    if (!wallet) {
+      throw new WorkerError("INTERNAL_ERROR", "Credit binding missing for admitted credit turn");
+    }
+    const recorder = createCreditRecorder(
+      {
+        accountId: admission.credit.accountId,
+        operationRecordId: admission.credit.operationRecordId,
+        policyId: admission.credit.policyId,
+        sessionId: admission.credit.sessionId,
+        operationId: admission.operationId,
+        executionId: admission.executionId,
+      },
+      {
+        store: deps.execStore,
+        sso: wallet,
+        nowMs: Date.now,
+        newInvocationId: () => crypto.randomUUID(),
+        ai: deps.aiBinding,
+        gatewayId: deps.gatewayId,
+      },
+    );
+    creditGate = recorder;
+    // SSO finish for the operation. Attempted at worker-execution terminal;
+    // PENDING_COST defers to consumer-side settlement. deps is per-request,
+    // so attaching here is race-free.
+    deps.creditFinisher = {
+      finish: (operationRecordId, state) =>
+        wallet.finishCareerOperation({ operationRecordId, state }),
+    };
+    transport = cloudflareTransport({
+      ai: deps.aiBinding,
+      gatewayId: deps.gatewayId,
+      credit: {
+        recorder,
+        newInvocationId: () => crypto.randomUUID(),
+        executionId: admission.executionId,
+        operationId: admission.operationId,
+        sessionId: admission.credit.sessionId,
+      },
+    });
+  }
+
   const request = body as CareerRequest;
   if (typeof request.input !== "object" || request.input === null) {
     throw new WorkerError("INVALID_INPUT", "Feature input required");
@@ -149,17 +213,19 @@ export async function dispatchCareerChat(
 
   const plan = await (async () => {
     try {
-      return await planTurn(deps.transport, policy, modelMeter, {
+      return await planTurn(transport, policy, modelMeter, {
         message: chatInput.message,
         conversationId: chatInput.conversationId,
         remainingTokens: admission.budgetCapTokens,
-      });
+      }, undefined, creditGate);
     } catch (err) {
       await finalizeExecution(deps, admission.executionId, {
         state: "failed",
         usage: meter,
         requestId: admission.requestId,
         traceId,
+        // SSO credit finish (no-op when the turn is not credit-gated).
+        creditOperationRecordId: admission.credit?.operationRecordId,
       });
       throw err;
     }
@@ -173,8 +239,7 @@ export async function dispatchCareerChat(
       traceId,
     });
     throw new WorkerError("INVALID_MODEL_OUTPUT", `Planner returned '${plan.kind}' for a chat turn`);
-  }
-  if (plan.tasks.length !== 1 || plan.tasks[0]?.feature !== "chat") {
+  }  if (plan.tasks.length !== 1 || plan.tasks[0]?.feature !== "chat") {
     await finalizeExecution(deps, admission.executionId, {
       state: "failed",
       usage: meter,
@@ -189,14 +254,14 @@ export async function dispatchCareerChat(
     {
       runChat: async (task, input) => {
         void task;
-        const events = runChatTurn(deps.transport, policy, modelMeter, {
+        const events = runChatTurn(transport, policy, modelMeter, {
           conversationId: input.conversationId,
           message: input.message,
           system: input.system,
           history: input.history,
           requestId: admission.requestId,
           executionId: admission.executionId,
-        });
+        }, creditGate);
         return toSseResponse(events, async (terminal) => {
           await finalizeExecution(deps, admission.executionId, {
             state: terminal.outcome === "completed" ? "completed" : "failed",

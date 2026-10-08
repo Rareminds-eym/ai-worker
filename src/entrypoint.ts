@@ -42,6 +42,12 @@ function depsFromEnv(env: Env): DispatchDeps {
     transport: cloudflareTransport({ ai: env.AI, gatewayId: env.AI_GATEWAY_ID }),
     sendUsage,
     traceId: () => crypto.randomUUID(),
+    // SSO wallet is optional at wiring time; chat admission fails closed
+    // without it (DEPENDENCY_UNAVAILABLE), other features never touch it.
+    credit: env.SSO_SERVICE,
+    // Raw binding for rebuilding a credit-tracked transport post-admission.
+    aiBinding: env.AI,
+    gatewayId: env.AI_GATEWAY_ID,
   };
 }
 

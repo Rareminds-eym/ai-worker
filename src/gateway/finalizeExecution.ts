@@ -32,6 +32,38 @@ export interface FinalizeDeps {
   nowMs: () => number;
   /** Best-effort durable delivery hook. Absent in unit tests; required in production wiring. */
   sendUsage?: (message: { outboxId: number; executionId: string }) => Promise<void>;
+  /**
+   * SSO credit finish hook (30-credit plan). Set per-request when the turn
+   * is credit-gated; absent everywhere else. Failures are never fatal here:
+   * PENDING_COST means consumer-side settlement finishes later.
+   */
+  creditFinisher?: {
+    finish(operationRecordId: string, state: string): Promise<{ ok: boolean; error?: string }>;
+  };
+}
+
+/**
+ * Best-effort SSO credit finish after the worker execution is terminal.
+ * PENDING_COST (sibling invocations still open) is normal: the consumer
+ * retries finish with every debit. All other outcomes are terminal as far
+ * as this path is concerned — settlement truth lives in SSO, and the
+ * reconciler/waiver path owns anything left behind.
+ */
+async function attemptCreditFinish(
+  deps: FinalizeDeps,
+  operationRecordId: string | undefined,
+): Promise<void> {
+  if (!operationRecordId || !deps.creditFinisher) return;
+  try {
+    await deps.creditFinisher.finish(operationRecordId, "completed");
+  } catch (err) {
+    console.error(JSON.stringify({
+      level: "error",
+      kind: "credit-finish",
+      operationRecordId,
+      error: err instanceof Error ? err.message : String(err),
+    }));
+  }
 }
 
 /**
@@ -56,6 +88,12 @@ export async function finalizeExecution(
      * the full proposal from the owning app's idempotent apply path).
      */
     result?: string | null;
+    /**
+     * SSO credit operation to finish once accounting is terminal. Attempted
+     * after the terminal transition wins; PENDING_COST (siblings still open)
+     * is left for consumer-side settlement, which retries finish per debit.
+     */
+    creditOperationRecordId?: string;
   },
 ): Promise<boolean> {
   const result = outcome.result === undefined ? outcome.state : outcome.result;
@@ -98,6 +136,7 @@ export async function finalizeExecution(
         // Left undelivered for the reconciler; never throws.
       }
     }
+    await attemptCreditFinish(deps, outcome.creditOperationRecordId);
     return true;
   }
 
@@ -134,6 +173,7 @@ export async function finalizeExecution(
           // Left undelivered for reconciler
         }
       }
+      await attemptCreditFinish(deps, outcome.creditOperationRecordId);
     }
   } catch {
     // Recovery outbox failures are best-effort; reconciler will retry via

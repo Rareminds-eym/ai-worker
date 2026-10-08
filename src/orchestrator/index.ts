@@ -1,6 +1,7 @@
 import { WorkerError } from "../gateway/errors.js";
 import type { Meter, ModelTransport } from "../integrations/llm/client.js";
 import { chatWithFallback } from "../integrations/llm/runner.js";
+import type { CreditFallbackGate } from "../integrations/llm/runner.js";
 import { repairJson } from "../integrations/llm/jsonRepair.js";
 import type { ModelPolicy } from "../integrations/llm/client.js";
 import { PlanSchema } from "./planSchema.js";
@@ -26,6 +27,7 @@ export async function planTurn(
   meter: Meter,
   req: PlanRequest,
   eligible: RouterCatalogueEntry[] = V1_ELIGIBLE,
+  creditGate?: CreditFallbackGate,
 ): Promise<Plan> {
   const messages = buildRouterPrompt({
     message: req.message,
@@ -33,7 +35,7 @@ export async function planTurn(
     eligible,
     remainingTokens: req.remainingTokens,
   });
-  const outcome = await chatWithFallback(transport, policy, messages, meter);
+  const outcome = await chatWithFallback(transport, policy, messages, meter, creditGate);
   const plan = repairJson<Plan>(outcome.text, PlanSchema);
   if (plan.kind === "delegate") {
     const allowed = new Set(eligible.map((e) => e.agentId));

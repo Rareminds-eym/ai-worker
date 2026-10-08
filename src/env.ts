@@ -1,5 +1,6 @@
-export interface Env {
-  ENVIRONMENT?: string;
+import type { SsoCreditBinding } from "./credit/ssoCreditClient.js";
+
+export interface Env {  ENVIRONMENT?: string;
   ALLOWED_ORIGINS?: string;
   /** Workers AI binding for text generation (GLM/Nemotron). Required. */
   AI: Ai;
@@ -15,4 +16,9 @@ export interface Env {
   EMBEDDING_SERVICE?: {
     embedText(text: string, taskType?: string): Promise<unknown>;
   };
+  /**
+   * Service binding to the SSO worker (sso-api) for the Career AI credit
+   * wallet. Required for chat; other features never touch it.
+   */
+  SSO_SERVICE?: SsoCreditBinding;
 }

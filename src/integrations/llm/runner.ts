@@ -8,6 +8,15 @@ export interface AttemptOutcome {
 }
 
 /**
+ * Runner fallback gate (30-credit plan). Before spending on another model,
+ * the prior dispatched attempt must settle; exhausted/pending stops the
+ * chain with a typed, non-advanceable error. Absent → legacy behavior.
+ */
+export interface CreditFallbackGate {
+  authorizeFallback(prior: { model: string }): Promise<void>;
+}
+
+/**
  * Explicit model fallback: try models in policy order, advancing on
  * retryable/transport/invalid-output failures. Auth, budget and validation
  * failures stop immediately — never billed twice for a decided outcome.
@@ -26,9 +35,14 @@ export async function chatWithFallback(
   policy: ModelPolicy,
   messages: ChatMessage[],
   meter: Meter,
+  creditGate?: CreditFallbackGate,
 ): Promise<AttemptOutcome> {
   let last: unknown = new WorkerError("DEPENDENCY_UNAVAILABLE", "No models configured");
+  let first = true;
+  let failedModel: string | null = null;
   for (const model of policy.models) {
+    if (!first && creditGate) await creditGate.authorizeFallback({ model: failedModel ?? model });
+    first = false;
     const start = Date.now();
     try {
       const res = await transport.complete(model, messages, policy);
@@ -51,6 +65,7 @@ export async function chatWithFallback(
         model,
       });
       last = err;
+      failedModel = model;
       if (!advanceable(err)) throw err;
     }
   }
@@ -62,9 +77,14 @@ export async function* streamWithFallback(
   policy: ModelPolicy,
   messages: ChatMessage[],
   meter: Meter,
+  creditGate?: CreditFallbackGate,
 ): AsyncIterable<{ text?: string; done?: boolean; usage?: ModelUsage | null; model?: string }> {
   let last: unknown = new WorkerError("DEPENDENCY_UNAVAILABLE", "No models configured");
+  let first = true;
+  let failedModel: string | null = null;
   for (const model of policy.models) {
+    if (!first && creditGate) await creditGate.authorizeFallback({ model: failedModel ?? model });
+    first = false;
     const start = Date.now();
     // Provider-reported usage accumulates across chunks; the finally below
     // records exactly one attempt per model try — including when the
@@ -86,6 +106,7 @@ export async function* streamWithFallback(
       return;
     } catch (err) {
       failed = true;
+      failedModel = model;
       last = err;
       if (!advanceable(err)) throw err;
     } finally {

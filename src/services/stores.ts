@@ -28,6 +28,38 @@ export interface IdempotencyIdentity {
   payloadHash: string;
 }
 
+export interface CreditInvocationInput {
+  invocationId: string;
+  executionId: string;
+  operationRecordId: string;
+  model: string;
+  now: number;
+}
+
+export interface CreditInvocationOutcome {
+  logCandidate: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  latencyMs: number | null;
+  ok: boolean;
+  errorKind: string | null;
+  now: number;
+}
+
+export interface CreditInvocationRecord {
+  invocation_id: string;
+  execution_id: string;
+  operation_record_id: string;
+  model: string;
+  state: string;
+  log_candidate: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  latency_ms: number | null;
+  ok: number | null;
+  error_kind: string | null;
+}
+
 export interface IExecutionStore {
   getExecution(id: string): Promise<ExecutionRecord | null>;
   createExecution(id: string, now: number, owner?: ExecutionOwner): Promise<void>;
@@ -55,6 +87,12 @@ export interface IExecutionStore {
   } | null>;
   listUndelivered(limit: number): Promise<Array<{ id: number; execution_id: string }>>;
   listRunningBefore(cutoffMs: number, limit: number): Promise<Array<{ id: string; created_at: number }>>;
+  prepareCreditInvocation(inv: CreditInvocationInput): Promise<boolean>;
+  markCreditDispatch(invocationId: string, now: number): Promise<boolean>;
+  recordCreditOutcome(invocationId: string, outcome: CreditInvocationOutcome): Promise<boolean>;
+  getCreditInvocation(invocationId: string): Promise<CreditInvocationRecord | null>;
+  listStaleCreditInvocations(beforeMs: number, limit: number): Promise<Array<{ invocation_id: string; execution_id: string; operation_record_id: string; model: string }>>;
+  markCreditStaleReported(invocationId: string, now: number): Promise<void>;
 }
 
 export interface IBudgetStore {
@@ -115,6 +153,12 @@ interface ExecutionLedgerRpc {
   } | null>;
   listUndelivered(limit: number): Promise<Array<{ id: number; execution_id: string }>>;
   listRunningBefore(cutoffMs: number, limit: number): Promise<Array<{ id: string; created_at: number }>>;
+  prepareCreditInvocation(inv: CreditInvocationInput): Promise<boolean>;
+  markCreditDispatch(invocationId: string, now: number): Promise<boolean>;
+  recordCreditOutcome(invocationId: string, outcome: CreditInvocationOutcome): Promise<boolean>;
+  getCreditInvocation(invocationId: string): Promise<CreditInvocationRecord | null>;
+  listStaleCreditInvocations(beforeMs: number, limit: number): Promise<Array<{ invocation_id: string; execution_id: string; operation_record_id: string; model: string }>>;
+  markCreditStaleReported(invocationId: string, now: number): Promise<void>;
 }
 
 interface RateLimiterRpc {
@@ -153,6 +197,12 @@ export function doExecutionStore(stub: DurableObjectStub): IExecutionStore {
     listUndelivered: (limit) => rpc.listUndelivered(limit),
     listRunningBefore: (cutoffMs, limit) => rpc.listRunningBefore(cutoffMs, limit),
     recordUsage: (executionId, event, now) => rpc.recordUsage(executionId, event, now),
+    prepareCreditInvocation: (inv) => rpc.prepareCreditInvocation(inv),
+    markCreditDispatch: (invocationId, now) => rpc.markCreditDispatch(invocationId, now),
+    recordCreditOutcome: (invocationId, outcome) => rpc.recordCreditOutcome(invocationId, outcome),
+    getCreditInvocation: (invocationId) => rpc.getCreditInvocation(invocationId),
+    listStaleCreditInvocations: (beforeMs, limit) => rpc.listStaleCreditInvocations(beforeMs, limit),
+    markCreditStaleReported: (invocationId, now) => rpc.markCreditStaleReported(invocationId, now),
     putPlan: (operationId, executionId, manifestVersion, feature, inputRevision, now) =>
       rpc.putPlan(operationId, executionId, manifestVersion, feature, inputRevision, now),
     getPlan: (operationId) => rpc.getPlan(operationId),

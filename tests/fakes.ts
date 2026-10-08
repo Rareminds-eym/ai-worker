@@ -1,5 +1,6 @@
 import type { IBudgetStore, IExecutionStore, IRateStore } from "../src/services/stores.js";
 import type { ModelTransport, StreamChunk } from "../src/integrations/llm/client.js";
+import type { SsoCreditBinding } from "../src/credit/ssoCreditClient.js";
 
 /** In-memory fakes for store interfaces. SQLite/DO behaviour is covered in dev. */
 export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rate: IRateStore } {
@@ -8,6 +9,11 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
   const plans = new Map<string, { execution_id: string; manifest_version: string; feature: string; input_revision: string }>();
   const outbox = new Map<number, { executionId: string; event: string; delivered: boolean }>();
   const usage = new Map<string, string>();
+  const creditInv = new Map<string, {
+    invocation_id: string; execution_id: string; operation_record_id: string; model: string;
+    state: string; log_candidate: string | null; input_tokens: number | null; output_tokens: number | null;
+    latency_ms: number | null; ok: number | null; error_kind: string | null;
+  }>();
   let outboxSeq = 0;
   const budgets = new Map<string, { cap: number; reserved: number; spent: number }>();
   const exec: IExecutionStore = {
@@ -93,6 +99,61 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
       usage.set(executionId, event);
       return true;
     },
+    prepareCreditInvocation: async (inv) => {
+      if (creditInv.has(inv.invocationId)) return false;
+      creditInv.set(inv.invocationId, {
+        invocation_id: inv.invocationId,
+        execution_id: inv.executionId,
+        operation_record_id: inv.operationRecordId,
+        model: inv.model,
+        state: "prepared",
+        log_candidate: null,
+        input_tokens: null,
+        output_tokens: null,
+        latency_ms: null,
+        ok: null,
+        error_kind: null,
+      });
+      return true;
+    },
+    markCreditDispatch: async (invocationId) => {
+      const row = creditInv.get(invocationId);
+      if (!row || row.state !== "prepared") return false;
+      creditInv.set(invocationId, { ...row, state: "dispatched" });
+      return true;
+    },
+    recordCreditOutcome: async (invocationId, outcome) => {
+      const row = creditInv.get(invocationId);
+      if (!row || row.state !== "dispatched") return false;
+      creditInv.set(invocationId, {
+        ...row,
+        state: "outcome-recorded",
+        log_candidate: outcome.logCandidate,
+        input_tokens: outcome.inputTokens,
+        output_tokens: outcome.outputTokens,
+        latency_ms: outcome.latencyMs,
+        ok: outcome.ok ? 1 : 0,
+        error_kind: outcome.errorKind,
+      });
+      return true;
+    },
+    getCreditInvocation: async (invocationId) => creditInv.get(invocationId) ?? null,
+    listStaleCreditInvocations: async (beforeMs, limit) => {
+      void beforeMs;
+      return [...creditInv.values()]
+        .filter((r) => r.state === "dispatched" && r.error_kind !== "stale-reported")
+        .slice(0, limit)
+        .map((r) => ({
+          invocation_id: r.invocation_id,
+          execution_id: r.execution_id,
+          operation_record_id: r.operation_record_id,
+          model: r.model,
+        }));
+    },
+    markCreditStaleReported: async (invocationId) => {
+      const row = creditInv.get(invocationId);
+      if (row && row.state === "dispatched") creditInv.set(invocationId, { ...row, error_kind: "stale-reported" });
+    },
     putPlan: async (operationId, executionId, manifestVersion, feature, inputRevision) => {
       if (plans.has(operationId)) return false;
       plans.set(operationId, {
@@ -155,8 +216,44 @@ export function fakeTransport(chunks: StreamChunk[] | Error): ModelTransport {
   };
 }
 
-export function sseTextToEvents(text: string): unknown[] {
-  return text
+/**
+ * Controllable SSO credit wallet fake. Default allows every turn; override
+ * `begin` per test to deny (EXHAUSTED/IN_PROGRESS) or throw (SSO down).
+ * Call counts are exposed for zero-spend assertions.
+ */
+export function fakeCredit(overrides: Partial<SsoCreditBinding> = {}): SsoCreditBinding & { calls: Record<string, number> } {
+  const calls: Record<string, number> = { begin: 0, register: 0, settle: 0, finish: 0, get: 0, waive: 0 };
+  return {
+    calls,
+    getCareerCredits: async () => {
+      calls.get += 1;
+      return { ok: true, granted_credits: "30", spent_credits: "0", remaining_credits: "30", revision: 1 };
+    },
+    beginCareerOperation: async () => {
+      calls.begin += 1;
+      return { ok: true, duplicate: false, account_id: "acct-1", operation_record_id: "oprec-1", policy_id: "pol-1" };
+    },
+    registerCareerInvocation: async () => {
+      calls.register += 1;
+      return { ok: true, usage_id: "inv-1", revision: 1, duplicate: false };
+    },
+    settleCareerInvocation: async () => {
+      calls.settle += 1;
+      return { ok: true, duplicate: false, credits_used: "1.2", spent_credits: "1.2", remaining_credits: "28.8", revision: 2 };
+    },
+    finishCareerOperation: async () => {
+      calls.finish += 1;
+      return { ok: true, state: "completed" };
+    },
+    waiveCareerInvocation: async () => {
+      calls.waive += 1;
+      return { ok: true, cost_state: "waived" };
+    },
+    ...overrides,
+  };
+}
+
+export function sseTextToEvents(text: string): unknown[] {  return text
     .split("\n\n")
     .map((b) => b.trim())
     .filter((b) => b.startsWith("data:"))

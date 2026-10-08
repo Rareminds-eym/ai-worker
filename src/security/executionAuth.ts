@@ -10,6 +10,14 @@ export interface AssertionClaims {
   entitlements: string[];
   issuedAt: number;
   expiresAt: number;
+  /**
+   * Credit-system turn binding mirror (see Pages assertion.ts). Optional
+   * until Phase 4 issuance; Phase 3 admission cross-checks sessionId /
+   * operationId / workerInputHash against the envelope and frozen input.
+   */
+  sessionId?: string;
+  operationId?: string;
+  workerInputHash?: string;
 }
 
 const enc = new TextEncoder();
@@ -87,5 +95,16 @@ export async function verifyAssertion(
     deny("Assertion issued in the future");
   }
   if (!claims.action || !claims.userId || !claims.product) deny("Assertion missing required claims");
+  if (
+    (claims.sessionId !== undefined && (typeof claims.sessionId !== "string" || claims.sessionId.length === 0)) ||
+    (claims.operationId !== undefined &&
+      (typeof claims.operationId !== "string" ||
+        claims.operationId.length === 0 ||
+        claims.operationId.length > 128)) ||
+    (claims.workerInputHash !== undefined &&
+      (typeof claims.workerInputHash !== "string" || !/^[0-9a-f]{64}$/.test(claims.workerInputHash)))
+  ) {
+    deny("Assertion has malformed credit binding claims");
+  }
   return claims;
 }

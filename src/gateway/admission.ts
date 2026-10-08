@@ -15,6 +15,8 @@ import { WorkerError } from "./errors.js";
 import { verifyAssertion } from "../security/executionAuth.js";
 import type { AssertionClaims } from "../security/executionAuth.js";
 import type { IBudgetStore, IExecutionStore, IRateStore } from "../services/stores.js";
+import { beginCreditOperation } from "../credit/ssoCreditClient.js";
+import type { CreditOperationContext, SsoCreditBinding } from "../credit/ssoCreditClient.js";
 
 export interface Admission {
   executionId: string;
@@ -24,6 +26,11 @@ export interface Admission {
   route: { agentId: string; agentVersion: string; feature: string; stream: boolean };
   budgetCapTokens: number;
   duplicate: boolean;
+  /**
+   * SSO credit operation context for billed features (chat only, null
+   * otherwise). Threaded into invocation tracking; never re-derived.
+   */
+  credit: (CreditOperationContext & { sessionId: string }) | null;
 }
 
 export interface AdmissionDeps {
@@ -33,6 +40,11 @@ export interface AdmissionDeps {
   assertSecret: string;
   newExecutionId: () => string;
   nowMs: () => number;
+  /**
+   * SSO credit wallet binding. Absent in unit tests and non-chat paths;
+   * chat admission fails closed without it.
+   */
+  credit?: SsoCreditBinding;
 }
 
 interface ParsedAction {
@@ -177,45 +189,77 @@ async function admitAction(
     input: request.input,
   });
   const prior = await deps.execStore.getIdempotentOp(request.operationId);
+  let executionId: string;
+  let duplicate: boolean;
   if (prior) {
     checkIdentityMatch(prior, request.actor.actorId, expectedAction, payloadHash, request.operationId);
-    return {
-      executionId: prior.executionId,
-      requestId: request.requestId,
-      operationId: request.operationId,
-      claims,
-      route: { agentId: route.agentId, agentVersion: route.agentVersion, feature: request.feature, stream: route.stream },
-      budgetCapTokens: featurePolicy.budgetCapTokens,
-      duplicate: true,
-    };
+    executionId = prior.executionId;
+    duplicate = true;
+  } else {
+    executionId = deps.newExecutionId();
+    await deps.execStore.createExecution(executionId, now, {
+      userId: claims.userId,
+      product: claims.product,
+      action: expectedAction,
+    });
+    const recorded = await deps.execStore.putIdempotentOp(request.operationId, executionId, "admitted", {
+      actor: request.actor.actorId,
+      action: expectedAction,
+      payloadHash,
+    });
+    if (!recorded) {
+      const race = await deps.execStore.getIdempotentOp(request.operationId);
+      if (!race) throw new WorkerError("INTERNAL_ERROR", "Idempotency record lost");
+      checkIdentityMatch(race, request.actor.actorId, expectedAction, payloadHash, request.operationId);
+      executionId = race.executionId;
+      duplicate = true;
+    } else {
+      duplicate = false;
+    }
   }
 
-  const executionId = deps.newExecutionId();
-  await deps.execStore.createExecution(executionId, now, {
-    userId: claims.userId,
-    product: claims.product,
-    action: expectedAction,
-  });
-  const recorded = await deps.execStore.putIdempotentOp(request.operationId, executionId, "admitted", {
-    actor: request.actor.actorId,
-    action: expectedAction,
-    payloadHash,
-  });
-  if (!recorded) {
-    const race = await deps.execStore.getIdempotentOp(request.operationId);
-    if (!race) throw new WorkerError("INTERNAL_ERROR", "Idempotency record lost");
-    checkIdentityMatch(race, request.actor.actorId, expectedAction, payloadHash, request.operationId);
-    return {
-      executionId: race.executionId,
-      requestId: request.requestId,
-      operationId: request.operationId,
-      claims,
-      route: { agentId: route.agentId, agentVersion: route.agentVersion, feature: request.feature, stream: route.stream },
-      budgetCapTokens: featurePolicy.budgetCapTokens,
-      duplicate: true,
-    };
+  // Credit gate (chat only): after root idempotency, before any provider
+  // spend. begin is idempotent server-side, so replaying a duplicate root
+  // recovers a lost acknowledgement instead of forking accounting.
+  let credit: Admission["credit"] = null;
+  if (method === "careerTalentStrategist" && request.feature === "chat") {
+    checkCreditBinding(claims, request.operationId, request.input);
+    if (!deps.credit) {
+      throw new WorkerError("DEPENDENCY_UNAVAILABLE", "Credit service not configured");
+    }
+    const sessionId = (request.input as { conversationId: string }).conversationId;
+    try {
+      const ctx = await beginCreditOperation(deps.credit, {
+        userId: claims.userId,
+        operationId: request.operationId,
+        executionId,
+        sessionId,
+        action: expectedAction,
+        payloadHash,
+      });
+      credit = { ...ctx, sessionId };
+    } catch (err) {
+      if (!duplicate) {
+        // A denied admission must never look pending: denial is terminal.
+        // Best-effort — a missed marking surfaces via listRunningBefore.
+        try {
+          await deps.execStore.transitionTerminal(
+            executionId,
+            "failed",
+            err instanceof WorkerError ? err.code : "INTERNAL_ERROR",
+            deps.nowMs(),
+          );
+        } catch {
+          // Terminal marking must never mask the denial itself.
+        }
+      }
+      throw err;
+    }
   }
-  const reserved = await deps.budgetStore.reserve(executionId, featurePolicy.budgetCapTokens, featurePolicy.budgetCapTokens);
+
+  const reserved = duplicate
+    ? true
+    : await deps.budgetStore.reserve(executionId, featurePolicy.budgetCapTokens, featurePolicy.budgetCapTokens);
   if (!reserved) {
     throw new WorkerError("BUDGET_EXCEEDED", "Request budget cannot be reserved");
   }
@@ -226,8 +270,36 @@ async function admitAction(
     claims,
     route: { agentId: route.agentId, agentVersion: route.agentVersion, feature: request.feature, stream: route.stream },
     budgetCapTokens: featurePolicy.budgetCapTokens,
-    duplicate: false,
+    duplicate,
+    credit,
   };
+}
+
+/**
+ * Credit turn binding: optional assertion fields, when present, must match
+ * the envelope and input exactly. Absent fields mean a pre-credit caller
+ * (Phase 4 issuance always sends all three). Mismatches deny before spend.
+ */
+function checkCreditBinding(
+  claims: AssertionClaims,
+  operationId: string,
+  input: unknown,
+): void {
+  if (claims.sessionId !== undefined) {
+    const sessionId = (input as { conversationId?: unknown }).conversationId;
+    if (claims.sessionId !== sessionId) {
+      throw new WorkerError("UNAUTHORIZED", "Assertion session does not match conversation");
+    }
+  }
+  if (claims.operationId !== undefined && claims.operationId !== operationId) {
+    throw new WorkerError("UNAUTHORIZED", "Assertion operation does not match request");
+  }
+  if (claims.workerInputHash !== undefined) {
+    const hash = (input as { workerInputHash?: unknown }).workerInputHash;
+    if (hash !== claims.workerInputHash) {
+      throw new WorkerError("INVALID_INPUT", "Assertion input binding does not match request");
+    }
+  }
 }
 
 export async function admitCareerChat(deps: AdmissionDeps, body: unknown): Promise<Admission> {
@@ -305,6 +377,7 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
       route,
       budgetCapTokens: policy.budgetCapTokens,
       duplicate: true,
+      credit: null,
     };
   }
   const executionId = deps.newExecutionId();
@@ -330,6 +403,7 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
       route,
       budgetCapTokens: policy.budgetCapTokens,
       duplicate: true,
+      credit: null,
     };
   }
   const reserved = await deps.budgetStore.reserve(executionId, policy.budgetCapTokens, policy.budgetCapTokens);
@@ -344,5 +418,6 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
     route,
     budgetCapTokens: policy.budgetCapTokens,
     duplicate: false,
+    credit: null,
   };
 }

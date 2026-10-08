@@ -33,6 +33,18 @@ export class ExecutionLedger extends DurableObject<Env> {
           manifest_version TEXT NOT NULL, feature TEXT NOT NULL,
           input_revision TEXT NOT NULL, created_at INTEGER NOT NULL
         )`);
+        // Credit invocation ledger (30-credit plan): one row per actual
+        // AI.run dispatched under a credit operation. prepared →
+        // dispatched → outcome-recorded. Rows never delete: the queue
+        // consumer settles them remotely exactly once via the outbox.
+        sql.exec(`CREATE TABLE IF NOT EXISTS credit_invocations (
+          invocation_id TEXT PRIMARY KEY, execution_id TEXT NOT NULL,
+          operation_record_id TEXT NOT NULL, model TEXT NOT NULL,
+          state TEXT NOT NULL DEFAULT 'prepared',
+          log_candidate TEXT, input_tokens INTEGER, output_tokens INTEGER,
+          latency_ms INTEGER, ok INTEGER, error_kind TEXT,
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+        )`);
         // Ownership + idempotency-identity migration (v2): ALTER is not
         // idempotent, so columns are added only when missing. Owner binds
         // every execution to its actor/product/action; identity binds every
@@ -261,5 +273,81 @@ export class ExecutionLedger extends DurableObject<Env> {
       )
       .toArray()[0];
     return row ?? null;
+  }
+
+  /**
+   * Credit invocation lifecycle (30-credit plan). prepare is INSERT OR
+   * IGNORE (registration replay safe); dispatch requires prepared state;
+   * outcome requires dispatched state. State regressions never overwrite.
+   */
+  async prepareCreditInvocation(inv: {
+    invocationId: string; executionId: string; operationRecordId: string; model: string; now: number;
+  }): Promise<boolean> {
+    const cursor = (await this.storage()).exec(
+      "INSERT OR IGNORE INTO credit_invocations (invocation_id, execution_id, operation_record_id, model, state, created_at, updated_at) VALUES (?, ?, ?, ?, 'prepared', ?, ?)",
+      inv.invocationId, inv.executionId, inv.operationRecordId, inv.model, inv.now, inv.now,
+    );
+    return cursor.rowsWritten > 0;
+  }
+
+  async markCreditDispatch(invocationId: string, now: number): Promise<boolean> {
+    const cursor = (await this.storage()).exec(
+      "UPDATE credit_invocations SET state = 'dispatched', updated_at = ? WHERE invocation_id = ? AND state = 'prepared'",
+      now, invocationId,
+    );
+    return cursor.rowsWritten > 0;
+  }
+
+  async recordCreditOutcome(invocationId: string, outcome: {
+    logCandidate: string | null; inputTokens: number | null; outputTokens: number | null;
+    latencyMs: number | null; ok: boolean; errorKind: string | null; now: number;
+  }): Promise<boolean> {
+    const cursor = (await this.storage()).exec(
+      `UPDATE credit_invocations SET state = 'outcome-recorded', log_candidate = ?,
+       input_tokens = ?, output_tokens = ?, latency_ms = ?, ok = ?, error_kind = ?, updated_at = ?
+       WHERE invocation_id = ? AND state = 'dispatched'`,
+      outcome.logCandidate, outcome.inputTokens, outcome.outputTokens, outcome.latencyMs,
+      outcome.ok ? 1 : 0, outcome.errorKind, outcome.now, invocationId,
+    );
+    return cursor.rowsWritten > 0;
+  }
+
+  async getCreditInvocation(invocationId: string): Promise<{
+    invocation_id: string; execution_id: string; operation_record_id: string; model: string;
+    state: string; log_candidate: string | null; input_tokens: number | null; output_tokens: number | null;
+    latency_ms: number | null; ok: number | null; error_kind: string | null;
+  } | null> {
+    const row = (await this.storage())
+      .exec<{
+        invocation_id: string; execution_id: string; operation_record_id: string; model: string;
+        state: string; log_candidate: string | null; input_tokens: number | null; output_tokens: number | null;
+        latency_ms: number | null; ok: number | null; error_kind: string | null;
+      }>("SELECT invocation_id, execution_id, operation_record_id, model, state, log_candidate, input_tokens, output_tokens, latency_ms, ok, error_kind FROM credit_invocations WHERE invocation_id = ?", invocationId)
+      .toArray()[0];
+    return row ?? null;
+  }
+
+  /** Crash-boundary sweep: dispatched but never outcome-recorded before a cutoff. */
+  async listStaleCreditInvocations(beforeMs: number, limit: number): Promise<Array<{ invocation_id: string; execution_id: string; operation_record_id: string; model: string }>> {
+    return (await this.storage())
+      .exec<{ invocation_id: string; execution_id: string; operation_record_id: string; model: string }>(
+        "SELECT invocation_id, execution_id, operation_record_id, model FROM credit_invocations WHERE state = 'dispatched' AND (error_kind IS NULL OR error_kind <> 'stale-reported') AND updated_at < ? ORDER BY updated_at ASC LIMIT ?",
+        beforeMs,
+        Math.max(1, Math.min(100, limit)),
+      )
+      .toArray();
+  }
+
+  /**
+   * One-shot stale flag: the reconciler appends a single unknown-outcome
+   * outbox event per invocation; afterwards the row is silent locally while
+   * the SSO pending usage keeps the durable signal for waiver/ops.
+   */
+  async markCreditStaleReported(invocationId: string, now: number): Promise<void> {
+    (await this.storage()).exec(
+      "UPDATE credit_invocations SET error_kind = 'stale-reported', updated_at = ? WHERE invocation_id = ? AND state = 'dispatched'",
+      now,
+      invocationId,
+    );
   }
 }

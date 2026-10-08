@@ -1,5 +1,7 @@
 import type { ChatEvent } from "@rareminds-eym/ai-protocol";
+import { WorkerError } from "../../gateway/errors.js";
 import type { Meter, ModelPolicy, ModelTransport } from "../../integrations/llm/client.js";
+import type { CreditFallbackGate } from "../../integrations/llm/runner.js";
 import { streamWithFallback } from "../../integrations/llm/runner.js";
 import { buildCareerChatMessages } from "./prompts/skillpassport/v1.js";
 
@@ -22,6 +24,7 @@ export async function* runChatTurn(
   policy: ModelPolicy,
   meter: Meter,
   input: ChatTurnInput,
+  creditGate?: CreditFallbackGate,
 ): AsyncIterable<ChatEvent> {
   yield { type: "started", requestId: input.requestId, executionId: input.executionId };
   let sequence = 0;
@@ -31,6 +34,7 @@ export async function* runChatTurn(
       policy,
       buildCareerChatMessages(input.message, { system: input.system, history: input.history }),
       meter,
+      creditGate,
     )) {
       if (chunk.text) {
         yield { type: "delta", sequence: sequence++, text: chunk.text };
@@ -39,6 +43,25 @@ export async function* runChatTurn(
     }
     yield { type: "completed", executionId: input.executionId, outcome: "answered" };
   } catch (err) {
+    // Credit gate denials keep their typed codes (non-retryable); everything
+    // else stays a retryable downstream failure as before.
+    if (
+      err instanceof WorkerError &&
+      (err.code === "AI_CREDITS_EXHAUSTED" ||
+        err.code === "AI_REQUEST_IN_PROGRESS" ||
+        err.code === "AI_CREDITS_PENDING")
+    ) {
+      yield {
+        type: "failed",
+        error: {
+          code: err.code,
+          message: err.message.slice(0, 500),
+          requestId: input.requestId,
+          retryable: false,
+        },
+      };
+      return;
+    }
     yield {
       type: "failed",
       error: {

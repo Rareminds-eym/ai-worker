@@ -1,5 +1,8 @@
 import { WorkerError } from "../gateway/errors.js";
 import type { IExecutionStore } from "../services/stores.js";
+import { resolveGatewayCost, statusForOutcome } from "../credit/costResolver.js";
+import type { WorkersAiBinding } from "../integrations/llm/cloudflareAdapter.js";
+import type { SsoCreditBinding } from "../credit/ssoCreditClient.js";
 
 export interface UsageMessage {
   outboxId: number;
@@ -9,6 +12,44 @@ export interface UsageMessage {
 export interface ConsumerDeps {
   execStore: IExecutionStore;
   nowMs: () => number;
+  /**
+   * Credit settlement wiring. Absent in unit tests and non-credit
+   * deployments; credit outbox events then fail loudly (never silently
+   * dropped) so misconfiguration pages instead of leaking spend.
+   */
+  credit?: {
+    ai: WorkersAiBinding;
+    gatewayId?: string;
+    sso: SsoCreditBinding;
+    resolveTimeoutMs?: number;
+  };
+}
+
+interface CreditInvocationEvent {
+  kind: "credit-invocation";
+  executionId: string;
+  accountId: string;
+  operationId: string;
+  sessionId: string;
+  operationRecordId: string;
+  invocationId: string;
+  model: string;
+  ok: boolean;
+  dispatched: boolean;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  latencyMs: number | null;
+  logCandidate: string | null;
+  errorKind: string | null;
+  recordedAt: number;
+}
+
+interface CreditUnknownEvent {
+  kind: "credit-invocation-unknown";
+  executionId: string;
+  operationRecordId: string;
+  invocationId: string;
+  model: string;
 }
 
 function parseMessage(raw: unknown): UsageMessage {
@@ -19,11 +60,32 @@ function parseMessage(raw: unknown): UsageMessage {
   return { outboxId: msg.outboxId, executionId: msg.executionId };
 }
 
+function parseCreditEvent(event: string): CreditInvocationEvent | CreditUnknownEvent | null {
+  let json: Record<string, unknown>;
+  try {
+    json = JSON.parse(event) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (json["kind"] === "credit-invocation-unknown" && typeof json["invocationId"] === "string") {
+    return json as unknown as CreditUnknownEvent;
+  }
+  if (json["kind"] !== "credit-invocation" || typeof json["invocationId"] !== "string") return null;
+  return json as unknown as CreditInvocationEvent;
+}
+
+function alert(detail: string): void {
+  console.error(JSON.stringify({ level: "error", kind: "credit-settle", detail }));
+}
+
 /**
- * Queue consumer: persist the outbox event exactly once per execution, then
- * mark the outbox row delivered. Throws on unexpected failures so the
- * message retries into the DLQ; malformed messages also throw (poison after
- * max retries lands in DLQ for inspection, never silently dropped).
+ * Queue consumer: legacy aggregate usage persists exactly once per execution
+ * (unchanged); credit invocation events resolve Gateway cost and settle
+ * remotely exactly once, then attempt the SSO finish when the worker
+ * execution is terminal. Transient failures ack WITHOUT marking delivered —
+ * the reconciler redelivers on its cadence (no DLQ spam). Permanent
+ * evidence conflicts alert and mark delivered; the SSO pending state plus
+ * the 24h waiver runbook own them from there.
  */
 export async function handleUsageBatch(
   deps: ConsumerDeps,
@@ -35,8 +97,98 @@ export async function handleUsageBatch(
     if (!row || row.execution_id !== parsed.executionId) {
       throw new WorkerError("INVALID_INPUT", "Usage message references unknown outbox row");
     }
-    await deps.execStore.recordUsage(parsed.executionId, row.event, deps.nowMs());
-    await deps.execStore.markDelivered(parsed.outboxId);
+    const creditEvent = parseCreditEvent(row.event);
+    if (!creditEvent) {
+      await deps.execStore.recordUsage(parsed.executionId, row.event, deps.nowMs());
+      await deps.execStore.markDelivered(parsed.outboxId);
+      message.ack();
+      continue;
+    }
+    await settleCreditEvent(deps, parsed, creditEvent);
     message.ack();
   }
+}
+
+async function settleCreditEvent(
+  deps: ConsumerDeps,
+  parsed: UsageMessage,
+  evt: CreditInvocationEvent | CreditUnknownEvent,
+): Promise<void> {
+  const wiring = deps.credit;
+  if (!wiring) {
+    throw new WorkerError("DEPENDENCY_UNAVAILABLE", "Credit settlement not wired");
+  }
+  if (evt.kind === "credit-invocation-unknown") {
+    // Crash between dispatch and outcome: no evidence to settle. The SSO
+    // usage stays pending (finish blocked) for the reconciler/waiver path;
+    // this transport is done after one loud alert.
+    alert(`outcome-unknown invocation=${evt.invocationId} execution=${evt.executionId} (reconciler/waiver owns)`);
+    await deps.execStore.markDelivered(parsed.outboxId);
+    return;
+  }
+
+  let resolution;
+  try {
+    resolution = await resolveGatewayCost(
+      wiring.ai,
+      wiring.gatewayId,
+      { invocationId: evt.invocationId, model: evt.model },
+      evt.logCandidate,
+      { timeoutMs: wiring.resolveTimeoutMs ?? 30_000 },
+    );
+  } catch {
+    // Transient (timeout/5xx): leave undelivered for the reconciler sweep.
+    return;
+  }
+  if (resolution.state === "not-found") {
+    // Log may simply not exist yet. Redelivery retries on cron cadence.
+    return;
+  }
+  if (resolution.state === "rejected") {
+    alert(`cost-rejected invocation=${evt.invocationId} detail=${resolution.detail} (waiver runbook owns)`);
+    return;
+  }
+
+  let settled;
+  try {
+    settled = await wiring.sso.settleCareerInvocation({
+      invocationId: evt.invocationId,
+      logId: resolution.logId,
+      costUsd: resolution.cost,
+      inputTokens: evt.inputTokens,
+      outputTokens: evt.outputTokens,
+      invocationStatus: statusForOutcome(evt.ok, evt.errorKind),
+      durationMs: evt.latencyMs,
+      costState: "resolved",
+    });
+  } catch {
+    // Transient SSO failure: redelivery retries; duplicate-safe on success.
+    return;
+  }
+  if (!settled.ok) {
+    if (settled.error === "EVIDENCE_CONFLICT") {
+      alert(`evidence-conflict invocation=${evt.invocationId} clash=${settled.clash_usage_id ?? "unknown"} (operator review)`);
+      await deps.execStore.markDelivered(parsed.outboxId);
+      return;
+    }
+    // Config-tier denial (POLICY_MISMATCH, NO_USAGE, ...): alert loudly and
+    // stop redelivery; the SSO pending state preserves the evidence trail.
+    alert(`settle-denied invocation=${evt.invocationId} error=${settled.error ?? "unknown"}`);
+    await deps.execStore.markDelivered(parsed.outboxId);
+    return;
+  }
+
+  // Settlement recorded (or replay-confirmed). Finish when the worker
+  // execution is terminal; PENDING_COST means siblings are still open and a
+  // later debit retries finish.
+  const root = await deps.execStore.getExecution(evt.executionId);
+  if (root && root.state !== "running") {
+    try {
+      await wiring.sso.finishCareerOperation({ operationRecordId: evt.operationRecordId, state: "completed" });
+    } catch {
+      // Transient: redelivery re-settles (duplicate-safe) and retries finish.
+      return;
+    }
+  }
+  await deps.execStore.markDelivered(parsed.outboxId);
 }

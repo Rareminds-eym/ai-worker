@@ -24,6 +24,24 @@ describe("execution assertions", () => {
     expect(claims.entitlements).toEqual(["career_ai"]);
   });
 
+  it("round-trips credit binding claims and rejects malformed ones", async () => {
+    const bound = {
+      ...base,
+      sessionId: "123e4567-e89b-12d3-a456-426614174000",
+      operationId: "turn-1",
+      workerInputHash: "a".repeat(64),
+    };
+    const token = await signAssertion(SECRET, bound);
+    const claims = await verifyAssertion(SECRET, token, { audience: "ai-api", nowMs: 1_700_000_010_000 });
+    expect(claims.sessionId).toBe(bound.sessionId);
+    expect(claims.operationId).toBe("turn-1");
+    expect(claims.workerInputHash).toBe("a".repeat(64));
+    const badHash = await signAssertion(SECRET, { ...bound, workerInputHash: "xyz" });
+    await expect(
+      verifyAssertion(SECRET, badHash, { audience: "ai-api", nowMs: 1_700_000_010_000 }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
   it("denies tampered payloads, wrong secrets, audiences and expiries", async () => {
     const token = await signAssertion(SECRET, base);
     const tampered = token.slice(0, -2) + (token.endsWith("AA") ? "BB" : "AA");

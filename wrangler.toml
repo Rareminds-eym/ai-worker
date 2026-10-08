@@ -41,6 +41,13 @@ class_name = "RateLimiter"
 binding = "EMBEDDING_SERVICE"
 service = "embedding-api"
 entrypoint = "EmbeddingService"
+
+# SSO credit wallet (sso-api) for the Career AI 30-credit gate.
+# Local dev: run the sso-worker alongside (`wrangler dev`, port 8787).
+[[services]]
+binding = "SSO_SERVICE"
+service = "sso-api"
+entrypoint = "SsoWorker"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ExecutionLedger", "BudgetLedger"]
