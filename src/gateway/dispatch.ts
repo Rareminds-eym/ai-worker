@@ -278,10 +278,11 @@ export async function dispatchCareerChat(
         }, creditGate);
         return toSseResponse(events, async (terminal) => {
           await finalizeExecution(deps, admission.executionId, {
-            state: terminal.outcome === "completed" ? "completed" : "failed",
+            state: terminal.outcome === "completed" ? "completed" : terminal.outcome === "cancelled" ? "cancelled" : "failed",
             usage: meter,
             requestId: admission.requestId,
             traceId,
+            creditOperationRecordId: admission.credit?.operationRecordId,
           });
         });
       },
@@ -302,6 +303,7 @@ export async function dispatchCareerChat(
       usage: meter,
       requestId: admission.requestId,
       traceId,
+      creditOperationRecordId: admission.credit?.operationRecordId,
     });
     throw new WorkerError("INTERNAL_ERROR", "Planner did not produce a chat stream");
   }

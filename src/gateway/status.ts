@@ -4,6 +4,7 @@ import { WorkerError } from "./errors.js";
 import type { IExecutionStore } from "../services/stores.js";
 
 export interface StatusDeps {
+  cancelCredit?: (executionId: string, userId: string) => Promise<void>;
   execStore: IExecutionStore;
   nowMs: () => number;
 }
@@ -69,13 +70,17 @@ export async function cancelExecution(
   const rec = await deps.execStore.getExecution(executionId);
   if (!rec) throw new WorkerError("INVALID_INPUT", "Unknown execution");
   checkOwner(rec, owner, executionId);
-  if (rec.state !== "running") return toStatus(executionId, rec);
+  if (rec.state !== "running") {
+    if ((rec.state === "cancelled" || rec.state === "failed") && deps.cancelCredit) await deps.cancelCredit(executionId, owner.userId);
+    return toStatus(executionId, rec);
+  }
   const won = await deps.execStore.transitionTerminal(executionId, "cancelled", rec.result, deps.nowMs());
   if (won) {
     await deps.execStore.outboxAppend(
       executionId,
       JSON.stringify({ executionId, state: "cancelled", unsettledSpend: true }),
     );
+    if (deps.cancelCredit) await deps.cancelCredit(executionId, owner.userId);
   }
   const after = await deps.execStore.getExecution(executionId);
   if (!after) throw new WorkerError("INTERNAL_ERROR", "Execution record lost");

@@ -63,7 +63,7 @@ export function toSseResponse(
       }
     },
     cancel() {
-      void settle({ outcome: "cancelled", usage: null });
+      return settle({ outcome: "cancelled", usage: null });
     },
   });
 

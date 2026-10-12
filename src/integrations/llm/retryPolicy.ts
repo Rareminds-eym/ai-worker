@@ -5,6 +5,15 @@ export interface RetryPolicy {
   baseMs: number;
 }
 
+/** Workers AI binding failures have no HTTP status to classify. */
+export function normalizeBindingError(err: unknown): unknown {
+  if (err instanceof WorkerError) return err;
+  if (err instanceof Error && (err.name === "InferenceUpstreamError" || err.message.startsWith("InferenceUpstreamError:"))) {
+    return new WorkerError("DEPENDENCY_UNAVAILABLE", "Cloudflare AI is temporarily unavailable. Please try again once usage has settled.");
+  }
+  return err;
+}
+
 /** Retry transient failures only: 429, 5xx, timeouts/aborts. Never 4xx logic errors. */
 export function isRetryable(err: unknown): boolean {
   if (err instanceof WorkerError) {

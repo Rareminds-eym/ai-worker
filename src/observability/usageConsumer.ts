@@ -125,6 +125,11 @@ async function settleCreditEvent(
   if (!wiring) {
     throw new WorkerError("DEPENDENCY_UNAVAILABLE", "Credit settlement not wired");
   }
+  const execution = await deps.execStore.getExecution(evt.executionId);
+  if (execution?.state === "failed" || execution?.state === "cancelled") {
+    const released = await wiring.sso.finishCareerOperation({operationRecordId: evt.operationRecordId, state: "cancelled"});
+    if (!released.ok) return;
+  }
   if (evt.kind === "credit-invocation-unknown") {
     // Crash between dispatch and outcome: no evidence to settle. The SSO
     // usage stays pending (finish blocked) for the reconciler/waiver path;
@@ -149,6 +154,11 @@ async function settleCreditEvent(
   }
   if (resolution.state === "not-found") {
     // Log may simply not exist yet. Retry without generating another answer.
+    try {
+      await wiring.sso.settleCareerInvocation({invocationId: evt.invocationId, logId: null, costUsd: null,
+        inputTokens: evt.inputTokens, outputTokens: evt.outputTokens,
+        invocationStatus: statusForOutcome(evt.ok, evt.errorKind), durationMs: evt.latencyMs, costState: "unresolved"});
+    } catch { /* The durable outbox retains the retry. */ }
     return;
   }
   if (resolution.state === "rejected") {
@@ -190,10 +200,10 @@ async function settleCreditEvent(
   // Settlement recorded (or replay-confirmed). Finish when the worker
   // execution is terminal; PENDING_COST means siblings are still open and a
   // later debit retries finish.
-  const root = await deps.execStore.getExecution(evt.executionId);
+  const root = execution;
   if (!root || root.state === "running") return;
   try {
-    const finished = await wiring.sso.finishCareerOperation({ operationRecordId: evt.operationRecordId, state: "completed" });
+    const finished = await wiring.sso.finishCareerOperation({ operationRecordId: evt.operationRecordId, state: root.state === "completed" ? "completed" : "cancelled" });
     if (!finished.ok) return;
   } catch {
     // Transient: redelivery re-settles (duplicate-safe) and retries finish.

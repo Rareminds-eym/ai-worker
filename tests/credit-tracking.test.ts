@@ -49,6 +49,21 @@ function tracking(stores: ReturnType<typeof fakeStores>, credit = fakeCredit(), 
 }
 
 describe("credit-tracked transport", () => {
+  it("records a Cloudflare upstream failure and does not retry when its cost is unknown", async () => {
+    const stores = fakeStores();
+    const upstream = new Error("internal error; reference = test-reference");
+    upstream.name = "InferenceUpstreamError";
+    const binding = fakeBinding({response: "must not run"}, {failFirst: upstream, logId: null});
+    const {recorder} = tracking(stores);
+    let id = 0;
+    const transport = cloudflareTransport({ai: binding, gatewayId: "gw", credit: {
+      recorder, newInvocationId: () => `inv-${++id}`, executionId: "exec-1", operationId: "op-1", sessionId: "sess-1",
+    }});
+    await expect(transport.complete("m1", MSGS, POLICY)).rejects.toMatchObject({code: "AI_CREDITS_PENDING"});
+    expect(binding.calls).toHaveLength(1);
+    expect(await stores.exec.getCreditInvocation("inv-1")).toMatchObject({ok: 0, error_kind: "transport", log_candidate: null});
+  });
+
   it.each(["pending", "exhausted"])("never retries a billable call when prior credits are %s", async (state) => {
     const stores = fakeStores();
     const credit = fakeCredit({settleCareerInvocation: async () => ({ok: true, remaining_credits: "0"})});

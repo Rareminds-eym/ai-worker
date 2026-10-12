@@ -20,6 +20,7 @@ import { timeboxedSso } from "./credit/ssoCreditClient.js";
 import { verifyAssertion } from "./security/executionAuth.js";
 import { cancelExecution, getStatus } from "./gateway/status.js";
 import { WorkerError } from "./gateway/errors.js";
+import { careerRpc } from "./gateway/careerRpc.js";
 
 function depsFromEnv(env: Env): DispatchDeps {
   const assertSecret = env.AI_ASSERT_SECRET ?? "";
@@ -56,6 +57,10 @@ function depsFromEnv(env: Env): DispatchDeps {
 function statusDeps(env: Env) {
   if (!env.EXECUTION_LEDGER) throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
   return {
+    cancelCredit: env.SSO_SERVICE ? async (executionId: string, userId: string) => {
+      const result = await timeboxedSso(env.SSO_SERVICE!, 15_000).cancelCareerExecution!({userId, executionId});
+      if (!result.ok) throw new WorkerError("DEPENDENCY_UNAVAILABLE", "Cancellation could not be confirmed");
+    } : undefined,
     execStore: doExecutionStore(env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("v1"))),
     nowMs: () => Date.now(),
   };
@@ -99,7 +104,7 @@ async function controlContext(
  */
 export class AiService extends WorkerEntrypoint<Env> {
   careerTalentStrategist(request: unknown): Promise<Response | AiResult<KeywordsOutput>> {
-    return dispatchCareerChat(depsFromEnv(this.env), request);
+    return careerRpc(async () => dispatchCareerChat(depsFromEnv(this.env), request));
   }
 
   seniorEducator(

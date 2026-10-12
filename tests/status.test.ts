@@ -32,6 +32,22 @@ describe("execution status", () => {
 });
 
 describe("cancel execution", () => {
+  it("retries wallet cancellation after a lost acknowledgement without cancelling another user", async () => {
+    const stores = fakeStores();
+    await stores.exec.createExecution("cancel-credit", 1, {...OWNER, action: "careerTalentStrategist.chat"});
+    let calls = 0;
+    const creditDeps = {...deps(stores), cancelCredit: async (executionId: string, userId: string) => {
+      expect(executionId).toBe("cancel-credit"); expect(userId).toBe(OWNER.userId);
+      if (++calls === 1) throw new Error("lost acknowledgement");
+    }};
+    await expect(cancelExecution(creditDeps, "cancel-credit", STRANGER)).rejects.toMatchObject({code: "UNAUTHORIZED"});
+    expect(calls).toBe(0);
+    await expect(cancelExecution(creditDeps, "cancel-credit", OWNER)).rejects.toThrow("lost acknowledgement");
+    expect((await cancelExecution(creditDeps, "cancel-credit", OWNER)).state).toBe("cancelled");
+    expect(calls).toBe(2);
+    expect(await stores.exec.listUndelivered(10)).toHaveLength(1);
+  });
+
   it("cancels owned running executions and leaves terminal ones untouched", async () => {
     const stores = fakeStores();
     await stores.exec.createExecution("e-run", 1, { ...OWNER, action: "careerTalentStrategist.chat" });

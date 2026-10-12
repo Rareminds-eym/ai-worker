@@ -8,6 +8,7 @@ import { WorkerError } from "../gateway/errors.js";
  * Pages execution assertion before any call here.
  */
 export interface SsoCreditBinding {
+  cancelCareerExecution?(input: {userId: string; executionId: string}): Promise<FinishCareerOperationResult>;
   getCareerCredits(userId: string): Promise<CareerCreditBalance>;
   beginCareerOperation(input: {
     userId: string; operationId: string; executionId: string;
@@ -33,6 +34,7 @@ export interface CareerCreditBalance {
   ok: boolean;
   error?: string;
   account_id?: string;
+  product_id?: string;
   granted_credits?: string;
   spent_credits?: string;
   remaining_credits?: string;
@@ -119,6 +121,9 @@ export function timeboxedSso(sso: SsoCreditBinding, timeoutMs: number): SsoCredi
     });
   };
   return {
+    cancelCareerExecution: (input) => sso.cancelCareerExecution
+      ? race("cancelCareerExecution", sso.cancelCareerExecution(input))
+      : Promise.reject(new WorkerError("DEPENDENCY_UNAVAILABLE", "Cancellation service unavailable")),
     getCareerCredits: (userId) => race("getCareerCredits", sso.getCareerCredits(userId)),
     beginCareerOperation: (input) => race("beginCareerOperation", sso.beginCareerOperation(input)),
     registerCareerInvocation: (input) => race("registerCareerInvocation", sso.registerCareerInvocation(input)),
@@ -153,6 +158,8 @@ export async function beginCreditOperation(
         throw new WorkerError("AI_CREDITS_EXHAUSTED", "You've reached your free Career AI credit limit.");
       case "IN_PROGRESS":
         throw new WorkerError("AI_REQUEST_IN_PROGRESS", "A Career AI request is already in progress.");
+      case "PENDING_COST":
+        throw new WorkerError("AI_CREDITS_PENDING", "The previous request is awaiting cost evidence.");
       case "IDENTITY_CONFLICT":
         throw new WorkerError("IDEMPOTENCY_CONFLICT", "Operation was already admitted with a different request.");
       case "NO_POLICY":

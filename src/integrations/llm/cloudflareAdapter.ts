@@ -1,5 +1,5 @@
 import type { ChatMessage, ModelPolicy, ModelTransport, ModelUsage, StreamChunk } from "./client.js";
-import { isRetryable, withRetry } from "./retryPolicy.js";
+import { isRetryable, withRetry, normalizeBindingError } from "./retryPolicy.js";
 import { SseDecoder } from "./streamDecoder.js";
 import { WorkerError } from "../../gateway/errors.js";
 import type { CreditAttemptRecorder } from "../../credit/invocationRecorder.js";
@@ -220,8 +220,9 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
           );
           return { raw, invocationId, logCandidate: readLogCandidate(), latencyMs: Date.now() - start };
         } catch (err) {
-          if (invocationId) await recordFailedAttempt(invocationId, model, start, err);
-          throw err;
+          const failure = normalizeBindingError(err);
+          if (invocationId) await recordFailedAttempt(invocationId, model, start, failure);
+          throw failure;
         }
       },
       { attempts: 3, baseMs: 500 },
@@ -401,16 +402,17 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         // error. Cancel settles pending reads; the guarded release below
         // can never replace the thrown failure.
         try {
-          await reader.cancel();
+          await withDeadline(reader.cancel(), 1000);
         } catch {
           // Cancel is best-effort; the original error still propagates.
         }
-        if (emittedText && (isRetryable(err) || (err instanceof WorkerError && err.code === "INVALID_MODEL_OUTPUT"))) {
-          await recordTerminal(false, classifyError(err));
-          throw new WorkerError("PARTIAL_MODEL_OUTPUT", err instanceof Error ? err.message : "Partial stream");
+        const failure = normalizeBindingError(err);
+        if (emittedText && (isRetryable(failure) || (failure instanceof WorkerError && failure.code === "INVALID_MODEL_OUTPUT"))) {
+          await recordTerminal(false, classifyError(failure));
+          throw new WorkerError("PARTIAL_MODEL_OUTPUT", failure instanceof Error ? failure.message : "Partial stream");
         }
-        await recordTerminal(false, classifyError(err));
-        throw err;
+        await recordTerminal(false, classifyError(failure));
+        throw failure;
       } finally {
         try {
           reader.releaseLock();

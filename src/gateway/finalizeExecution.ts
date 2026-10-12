@@ -52,10 +52,11 @@ export interface FinalizeDeps {
 async function attemptCreditFinish(
   deps: FinalizeDeps,
   operationRecordId: string | undefined,
+  state: string = "completed",
 ): Promise<void> {
   if (!operationRecordId || !deps.creditFinisher) return;
   try {
-    await deps.creditFinisher.finish(operationRecordId, "completed");
+    await deps.creditFinisher.finish(operationRecordId, state);
   } catch (err) {
     console.error(JSON.stringify({
       level: "error",
@@ -113,6 +114,7 @@ export async function finalizeExecution(
 
   const transitioned = await deps.execStore.transitionTerminal(executionId, outcome.state, result, deps.nowMs());
   if (transitioned) {
+    await attemptCreditFinish(deps, outcome.creditOperationRecordId, outcome.state === "completed" ? "completed" : "cancelled");
     const now = deps.nowMs();
     const outboxId = await deps.execStore.outboxAppend(
       executionId,
@@ -136,7 +138,6 @@ export async function finalizeExecution(
         // Left undelivered for the reconciler; never throws.
       }
     }
-    await attemptCreditFinish(deps, outcome.creditOperationRecordId);
     return true;
   }
 
@@ -173,7 +174,7 @@ export async function finalizeExecution(
           // Left undelivered for reconciler
         }
       }
-      await attemptCreditFinish(deps, outcome.creditOperationRecordId);
+      await attemptCreditFinish(deps, outcome.creditOperationRecordId, exec.state === "completed" ? "completed" : "cancelled");
     }
   } catch {
     // Recovery outbox failures are best-effort; reconciler will retry via

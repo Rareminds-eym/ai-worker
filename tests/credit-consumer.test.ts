@@ -165,10 +165,22 @@ describe("usage consumer credit path", () => {
     const noCost = { id: "log-1", model: "m1", metadata: { invocation_id: "inv-1" } };
     const ctx = await setup(creditEvent(), {}, noCost);
     await handleUsageBatch(ctx.deps, ctx.messages);
-    expect(ctx.settled).toHaveLength(0);
+    expect(ctx.settled).toHaveLength(1);
+    expect(ctx.settled[0]).toMatchObject({costState: "unresolved", costUsd: null, logId: null});
     expect(ctx.acked).toEqual([]);
     expect(ctx.retried).toEqual([ctx.outboxId]);
     expect((await ctx.stores.exec.getOutbox(ctx.outboxId))?.delivered).toBe(0);
+  });
+
+  it("releases a terminal failed operation while retaining unresolved cost recovery", async () => {
+    const ctx = await setup(creditEvent(), {}, {id: "log-1", metadata: {invocation_id: "inv-1"}, model: "m1"});
+    const root = await ctx.stores.exec.getExecution("exec-1");
+    vi.spyOn(ctx.stores.exec, "getExecution").mockResolvedValue({...root!, state: "failed"});
+    await handleUsageBatch(ctx.deps, ctx.messages);
+    expect(ctx.finished).toEqual([{operationRecordId: "oprec-1", state: "cancelled"}]);
+    expect(ctx.settled[0]).toMatchObject({costState: "unresolved", costUsd: null});
+    expect(ctx.acked).toEqual([]);
+    expect(ctx.retried).toEqual([ctx.outboxId]);
   });
 
   it("retains the message until SSO confirms finish, then delivers on replay", async () => {
