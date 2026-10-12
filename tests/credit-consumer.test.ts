@@ -131,21 +131,22 @@ describe("runner fallback gate", () => {
 });
 
 describe("usage consumer credit path", () => {
-  async function setup(event: string, ssoOverrides: Record<string, unknown> = {}, log: unknown = { id: "log-1", model: "m1", cost: 0.001, metadata: { invocation_id: "inv-1" } }) {
+  async function setup(event: string, ssoOverrides: Record<string, unknown> = {}, log: unknown = { id: "log-1", model: "m1", custom_cost: false, cost: 0.001, metadata: { invocation_id: "inv-1" } }) {
     const stores = fakeStores();
     await stores.exec.createExecution("exec-1", 100, { userId: "u", product: "p", action: "a" });
     await stores.exec.transitionTerminal("exec-1", "completed", "completed", 200);
     const outboxId = await stores.exec.outboxAppend("exec-1", event);
     const { sso, settled, finished, ai } = wiring(ssoOverrides, log);
     const acked: number[] = [];
+    const retried: number[] = [];
     return {
-      stores, outboxId, sso, settled, finished, ai, acked,
+      stores, outboxId, sso, settled, finished, ai, acked, retried,
       deps: {
         execStore: stores.exec,
         nowMs: () => 300,
         credit: { ai: ai as never, gatewayId: "gw", sso: sso as never },
       },
-      messages: [{ body: { outboxId, executionId: "exec-1" }, ack: () => acked.push(outboxId) }],
+      messages: [{ body: { outboxId, executionId: "exec-1" }, ack: () => acked.push(outboxId), retry: () => retried.push(outboxId) }],
     };
   }
 
@@ -153,23 +154,64 @@ describe("usage consumer credit path", () => {
     const ctx = await setup(creditEvent());
     await handleUsageBatch(ctx.deps, ctx.messages);
     expect(ctx.settled).toHaveLength(1);
-    expect(ctx.settled[0]).toMatchObject({ costUsd: "0.001", logId: "log-1", costState: "resolved", invocationStatus: "succeeded" });
+    expect(ctx.settled[0]).toMatchObject({ costUsd: "0.001000000000", logId: "log-1", costState: "resolved", invocationStatus: "succeeded" });
     expect(ctx.finished).toHaveLength(1);
     expect(ctx.finished[0]).toMatchObject({ operationRecordId: "oprec-1", state: "completed" });
     expect(ctx.acked).toEqual([ctx.outboxId]);
     expect((await ctx.stores.exec.getOutbox(ctx.outboxId))?.delivered).toBe(1);
   });
 
-  it("acks without delivery when the log is not found yet", async () => {
+  it("retries without acknowledging when the log is not found yet", async () => {
     const noCost = { id: "log-1", model: "m1", metadata: { invocation_id: "inv-1" } };
     const ctx = await setup(creditEvent(), {}, noCost);
     await handleUsageBatch(ctx.deps, ctx.messages);
     expect(ctx.settled).toHaveLength(0);
-    expect(ctx.acked).toEqual([ctx.outboxId]);
+    expect(ctx.acked).toEqual([]);
+    expect(ctx.retried).toEqual([ctx.outboxId]);
     expect((await ctx.stores.exec.getOutbox(ctx.outboxId))?.delivered).toBe(0);
   });
 
-  it("alerts and delivers on evidence conflict without spinning", async () => {
+  it("retains the message until SSO confirms finish, then delivers on replay", async () => {
+    let finishes = 0;
+    const ctx = await setup(creditEvent(), {
+      finishCareerOperation: async () => ++finishes === 1
+        ? { ok: false, error: "PENDING_COST" }
+        : { ok: true, state: "completed" },
+    });
+    await handleUsageBatch(ctx.deps, ctx.messages);
+    expect(ctx.acked).toEqual([]);
+    expect(ctx.retried).toEqual([ctx.outboxId]);
+    expect((await ctx.stores.exec.getOutbox(ctx.outboxId))?.delivered).toBe(0);
+    await handleUsageBatch(ctx.deps, ctx.messages);
+    expect(ctx.acked).toEqual([ctx.outboxId]);
+    expect((await ctx.stores.exec.getOutbox(ctx.outboxId))?.delivered).toBe(1);
+  });
+
+  it("waits for a running execution to finish before acknowledging", async () => {
+    const ctx = await setup(creditEvent());
+    const getExecution = vi.spyOn(ctx.stores.exec, "getExecution");
+    const root = await ctx.stores.exec.getExecution("exec-1");
+    getExecution.mockResolvedValueOnce({ ...root!, state: "running" });
+    await handleUsageBatch(ctx.deps, ctx.messages);
+    expect(ctx.finished).toEqual([]);
+    expect(ctx.acked).toEqual([]);
+    expect(ctx.retried).toEqual([ctx.outboxId]);
+    await handleUsageBatch(ctx.deps, ctx.messages);
+    expect(ctx.finished).toHaveLength(1);
+    expect(ctx.acked).toEqual([ctx.outboxId]);
+  });
+
+  it("retries SSO transport failure without losing the usage event", async () => {
+    const ctx = await setup(creditEvent(), {
+      settleCareerInvocation: async () => { throw new Error("unavailable"); },
+    });
+    await handleUsageBatch(ctx.deps, ctx.messages);
+    expect(ctx.acked).toEqual([]);
+    expect(ctx.retried).toEqual([ctx.outboxId]);
+    expect((await ctx.stores.exec.getOutbox(ctx.outboxId))?.delivered).toBe(0);
+  });
+
+  it("alerts and retains evidence conflicts for recovery", async () => {
     const ctx = await setup(creditEvent(), {
       settleCareerInvocation: async () => ({ ok: false, error: "EVIDENCE_CONFLICT", clash_usage_id: "other" }),
     });
@@ -182,7 +224,8 @@ describe("usage consumer credit path", () => {
       console.error = orig;
     }
     expect(errors.some((s) => s.includes("evidence-conflict"))).toBe(true);
-    expect((await ctx.stores.exec.getOutbox(ctx.outboxId))?.delivered).toBe(1);
+    expect(ctx.retried).toEqual([ctx.outboxId]);
+    expect((await ctx.stores.exec.getOutbox(ctx.outboxId))?.delivered).toBe(0);
   });
 
   it("handles unknown-outcome events with one alert and delivery", async () => {

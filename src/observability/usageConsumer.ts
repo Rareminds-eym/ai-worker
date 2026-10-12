@@ -82,14 +82,14 @@ function alert(detail: string): void {
  * Queue consumer: legacy aggregate usage persists exactly once per execution
  * (unchanged); credit invocation events resolve Gateway cost and settle
  * remotely exactly once, then attempt the SSO finish when the worker
- * execution is terminal. Transient failures ack WITHOUT marking delivered —
- * the reconciler redelivers on its cadence (no DLQ spam). Permanent
+ * execution is terminal. Transient failures retry without acknowledgement;
+ * the reconciler also recovers undelivered rows after queue retries expire. Permanent
  * evidence conflicts alert and mark delivered; the SSO pending state plus
  * the 24h waiver runbook own them from there.
  */
 export async function handleUsageBatch(
   deps: ConsumerDeps,
-  messages: Array<{ body: unknown; ack: () => void }>,
+  messages: Array<{ body: unknown; ack: () => void; retry?: () => void }>,
 ): Promise<void> {
   for (const message of messages) {
     const parsed = parseMessage(message.body);
@@ -105,7 +105,14 @@ export async function handleUsageBatch(
       continue;
     }
     await settleCreditEvent(deps, parsed, creditEvent);
-    message.ack();
+    const updated = await deps.execStore.getOutbox(parsed.outboxId);
+    if (updated?.delivered) {
+      message.ack();
+    } else if (message.retry) {
+      message.retry();
+    } else {
+      throw new WorkerError("DEPENDENCY_UNAVAILABLE", "Credit settlement pending; retry usage message");
+    }
   }
 }
 
@@ -137,11 +144,11 @@ async function settleCreditEvent(
       { timeoutMs: wiring.resolveTimeoutMs ?? 30_000 },
     );
   } catch {
-    // Transient (timeout/5xx): leave undelivered for the reconciler sweep.
+    // Transient (timeout/5xx): leave undelivered for queue retry/reconciliation.
     return;
   }
   if (resolution.state === "not-found") {
-    // Log may simply not exist yet. Redelivery retries on cron cadence.
+    // Log may simply not exist yet. Retry without generating another answer.
     return;
   }
   if (resolution.state === "rejected") {
@@ -166,15 +173,17 @@ async function settleCreditEvent(
     return;
   }
   if (!settled.ok) {
+    if (settled.error === "COST_PRECISION") {
+      alert(`settle-denied invocation=${evt.invocationId} error=COST_PRECISION (retry after normalization fix)`);
+      return;
+    }
     if (settled.error === "EVIDENCE_CONFLICT") {
       alert(`evidence-conflict invocation=${evt.invocationId} clash=${settled.clash_usage_id ?? "unknown"} (operator review)`);
-      await deps.execStore.markDelivered(parsed.outboxId);
       return;
     }
     // Config-tier denial (POLICY_MISMATCH, NO_USAGE, ...): alert loudly and
     // stop redelivery; the SSO pending state preserves the evidence trail.
     alert(`settle-denied invocation=${evt.invocationId} error=${settled.error ?? "unknown"}`);
-    await deps.execStore.markDelivered(parsed.outboxId);
     return;
   }
 
@@ -182,13 +191,13 @@ async function settleCreditEvent(
   // execution is terminal; PENDING_COST means siblings are still open and a
   // later debit retries finish.
   const root = await deps.execStore.getExecution(evt.executionId);
-  if (root && root.state !== "running") {
-    try {
-      await wiring.sso.finishCareerOperation({ operationRecordId: evt.operationRecordId, state: "completed" });
-    } catch {
-      // Transient: redelivery re-settles (duplicate-safe) and retries finish.
-      return;
-    }
+  if (!root || root.state === "running") return;
+  try {
+    const finished = await wiring.sso.finishCareerOperation({ operationRecordId: evt.operationRecordId, state: "completed" });
+    if (!finished.ok) return;
+  } catch {
+    // Transient: redelivery re-settles (duplicate-safe) and retries finish.
+    return;
   }
   await deps.execStore.markDelivered(parsed.outboxId);
 }

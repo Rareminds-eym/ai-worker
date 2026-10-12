@@ -198,8 +198,15 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
   ): Promise<{ raw: unknown; invocationId: string | null; logCandidate: string | null; latencyMs: number }> {
     // A fresh invocation per retry attempt: hidden retries are billed work
     // and each needs separate durable usage (30-credit plan).
+    let attemptNumber = 0;
     return withRetry(
       async () => {
+        if (++attemptNumber > 1 && config.credit) {
+          if (!config.credit.recorder.authorizeRetry) {
+            throw new WorkerError("AI_CREDITS_PENDING", "Credit retry authorization is unavailable");
+          }
+          await config.credit.recorder.authorizeRetry();
+        }
         const invocationId = config.credit ? config.credit.newInvocationId() : null;
         if (config.credit && invocationId) {
           await config.credit.recorder.registerInvocation(invocationId, model);
@@ -330,6 +337,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         throw new WorkerError("INVALID_MODEL_OUTPUT", "Provider returned no stream");
       }
       const decoder = new SseDecoder();
+      const streamStartedAt = Date.now() - attempt.latencyMs;
       const reader = raw.getReader();
       const textDecoder = new TextDecoder();
       // Last cumulative usage snapshot wins; emitted once before done so
@@ -353,7 +361,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
             ok,
             inputTokens: usage?.inputTokens ?? null,
             outputTokens: usage?.outputTokens ?? null,
-            latencyMs: attempt.latencyMs,
+            latencyMs: Date.now() - streamStartedAt,
             logCandidate: readLogCandidate() ?? attempt.logCandidate,
             errorKind,
           });

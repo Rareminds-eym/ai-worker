@@ -38,6 +38,8 @@ function tracking(stores: ReturnType<typeof fakeStores>, credit = fakeCredit(), 
     {
       store: stores.exec,
       sso: credit,
+      gatewayId: "gw",
+      ai: {run: async () => ({}), gateway: () => ({getLog: async () => ({id: logId, model: "m1", cost: 0.001, metadata: {invocation_id: "inv-1"}})})},
       nowMs: () => 1000,
       newInvocationId: (() => { let i = 0; return () => `inv-${(i += 1)}`; })(),
     },
@@ -47,6 +49,25 @@ function tracking(stores: ReturnType<typeof fakeStores>, credit = fakeCredit(), 
 }
 
 describe("credit-tracked transport", () => {
+  it.each(["pending", "exhausted"])("never retries a billable call when prior credits are %s", async (state) => {
+    const stores = fakeStores();
+    const credit = fakeCredit({settleCareerInvocation: async () => ({ok: true, remaining_credits: "0"})});
+    const binding = fakeBinding({response: "must not run"}, {
+      logId: state === "pending" ? null : "log-1",
+      failFirst: new WorkerError("DOWNSTREAM_TIMEOUT", "slow"),
+    });
+    const {recorder} = tracking(stores, credit);
+    let id = 0;
+    const transport = cloudflareTransport({ai: binding, gatewayId: "gw", credit: {
+      recorder, newInvocationId: () => `inv-${++id}`, executionId: "exec-1", operationId: "op-1", sessionId: "sess-1",
+    }});
+    await expect(transport.complete("m1", MSGS, POLICY)).rejects.toMatchObject({
+      code: state === "pending" ? "AI_CREDITS_PENDING" : "AI_CREDITS_EXHAUSTED",
+    });
+    expect(binding.calls).toHaveLength(1);
+    expect(credit.calls.register).toBe(1);
+  });
+
   it("leaves unbilled transports untouched", async () => {
     const binding = fakeBinding({ response: "hi", usage: { prompt_tokens: 3, completion_tokens: 2 } });
     const t = cloudflareTransport({ ai: binding, gatewayId: "gw" });
@@ -171,7 +192,7 @@ describe("invocation recorder", () => {
     expect(settled[0]).toMatchObject({ costState: "not_applicable", invocationStatus: "not_dispatched" });
   });
 
-  it("appends a consumer-readable outbox event per outcome", async () => {    const stores = fakeStores();
+    it("appends a consumer-readable outbox event per outcome", async () => {    const stores = fakeStores();
     const { recorder } = tracking(stores, fakeCredit());
     await recorder.registerInvocation("inv-z", "m1");
     await recorder.recordDispatch("inv-z", "m1");
@@ -259,5 +280,29 @@ describe("credit-tracked chat dispatch", () => {
     for (const m of metas) {
       expect(m).toMatchObject({ id: "gw", collectLog: true, metadata: { service: "ai-worker", session_id: CONV, operation_id: "op-1", execution_id: "exec-1" } });
     }
+  });
+});
+
+describe("timeboxed SSO binding", () => {
+  it("converts a hung wallet call into a fast denial", async () => {
+    const { timeboxedSso } = await import("../src/credit/ssoCreditClient.js");
+    const hanging = new Proxy({}, { get: () => async () => { await new Promise(() => undefined); } });
+    const boxed = timeboxedSso(hanging as never, 50);
+    await expect(boxed.beginCareerOperation({
+      userId: "u", operationId: "op", executionId: "ex",
+      sessionId: "sess", action: "a", payloadHash: "h",
+    })).rejects.toMatchObject({ code: "DEPENDENCY_UNAVAILABLE" });
+  });
+
+  it("passes through healthy calls untouched", async () => {
+    const { timeboxedSso } = await import("../src/credit/ssoCreditClient.js");
+    const inner = fakeCredit();
+    const boxed = timeboxedSso(inner, 1000);
+    const res = await boxed.beginCareerOperation({
+      userId: "u", operationId: "op", executionId: "ex",
+      sessionId: "sess", action: "a", payloadHash: "h",
+    });
+    expect(res).toMatchObject({ ok: true });
+    expect(inner.calls.begin).toBe(1);
   });
 });

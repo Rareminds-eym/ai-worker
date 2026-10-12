@@ -164,7 +164,8 @@ export async function dispatchCareerChat(
         executionId: admission.executionId,
       },
       {
-        store: deps.execStore,
+          store: deps.execStore,
+          sendUsage: deps.sendUsage,
         sso: wallet,
         nowMs: Date.now,
         newInvocationId: () => crypto.randomUUID(),
@@ -232,19 +233,32 @@ export async function dispatchCareerChat(
   })();
 
   if (plan.kind !== "delegate") {
+    console.error(JSON.stringify({
+      level: "error", kind: "planner-shape", executionId: admission.executionId,
+      planKind: plan.kind,
+    }));
     await finalizeExecution(deps, admission.executionId, {
       state: "failed",
       usage: meter,
       requestId: admission.requestId,
       traceId,
+      creditOperationRecordId: admission.credit?.operationRecordId,
     });
     throw new WorkerError("INVALID_MODEL_OUTPUT", `Planner returned '${plan.kind}' for a chat turn`);
   }  if (plan.tasks.length !== 1 || plan.tasks[0]?.feature !== "chat") {
+    console.error(JSON.stringify({
+      level: "error", kind: "planner-shape", executionId: admission.executionId,
+      planKind: plan.kind,
+      taskCount: plan.tasks.length,
+      taskFeatures: plan.tasks.map((t) => t.feature),
+      taskAgents: plan.tasks.map((t) => t.agentId),
+    }));
     await finalizeExecution(deps, admission.executionId, {
       state: "failed",
       usage: meter,
       requestId: admission.requestId,
       traceId,
+      creditOperationRecordId: admission.credit?.operationRecordId,
     });
     throw new WorkerError("INVALID_MODEL_OUTPUT", "Planner did not produce the chat task");
   }

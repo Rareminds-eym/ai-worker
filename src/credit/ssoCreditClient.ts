@@ -99,6 +99,36 @@ function transportFailure(err: unknown): WorkerError {
 }
 
 /**
+ * Timebox every SSO wallet call. Service-binding RPCs have no built-in
+ * deadline; a wedged dev registry or stalled SSO would otherwise hang the
+ * request until the runtime kills it ("hung and would never generate a
+ * response"). Timeouts surface as DEPENDENCY_UNAVAILABLE (fail closed,
+ * retryable upstream) — never as silent success.
+ */
+export function timeboxedSso(sso: SsoCreditBinding, timeoutMs: number): SsoCreditBinding {
+  const race = <T>(label: string, work: Promise<T>): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new WorkerError("DEPENDENCY_UNAVAILABLE", `Credit service timed out (${label}).`)),
+        timeoutMs,
+      );
+    });
+    return Promise.race([work, timeout]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
+    });
+  };
+  return {
+    getCareerCredits: (userId) => race("getCareerCredits", sso.getCareerCredits(userId)),
+    beginCareerOperation: (input) => race("beginCareerOperation", sso.beginCareerOperation(input)),
+    registerCareerInvocation: (input) => race("registerCareerInvocation", sso.registerCareerInvocation(input)),
+    settleCareerInvocation: (input) => race("settleCareerInvocation", sso.settleCareerInvocation(input)),
+    finishCareerOperation: (input) => race("finishCareerOperation", sso.finishCareerOperation(input)),
+    waiveCareerInvocation: (input) => race("waiveCareerInvocation", sso.waiveCareerInvocation(input)),
+  };
+}
+
+/**
  * Admit one Career turn against the SSO wallet. Returns the durable
  * operation context for invocation tracking. Denials throw typed,
  * non-retryable credit errors; NOTHING may be inferred on denial.

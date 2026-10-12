@@ -7,6 +7,7 @@ import { getCorsHeaders, handleError, jsonError, jsonOk } from "./gateway/respon
 import { handleUsageBatch } from "./observability/usageConsumer.js";
 import { reconcile } from "./services/reconciliation.js";
 import { doExecutionStore } from "./services/stores.js";
+import { timeboxedSso } from "./credit/ssoCreditClient.js";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -37,14 +38,16 @@ export default {
         // Credit settlement wiring: present only when both the Gateway
         // reader and the SSO wallet are bound. Absent → credit outbox
         // events fail loudly (misconfiguration pages, spend never leaks).
+        // Timeboxed generously: the queue has no user waiting on it.
         credit:
           env.AI && env.SSO_SERVICE
-            ? { ai: env.AI, gatewayId: env.AI_GATEWAY_ID, sso: env.SSO_SERVICE }
+            ? { ai: env.AI, gatewayId: env.AI_GATEWAY_ID, sso: timeboxedSso(env.SSO_SERVICE, 30_000) }
             : undefined,
       },
       batch.messages.map((m) => ({
         body: m.body,
         ack: () => m.ack(),
+        retry: () => m.retry({ delaySeconds: 10 }),
       })),
     );
   },

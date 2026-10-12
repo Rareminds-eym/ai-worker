@@ -25,6 +25,21 @@ function timeoutRace<T>(work: Promise<T>, timeoutMs: number, label: string): Pro
 }
 
 /**
+ * Normalize a Gateway cost number to a plain decimal string (≤12 places)
+ * for the SQL precision guard. `String()` on tiny floats yields exponent
+ * form ("4.0596e-7") which the ledger regex — correctly — rejects, so real
+ * micro-costs must be expanded here. Returns null when the value genuinely
+ * exceeds supported precision (nonzero rounding to zero): callers hold for
+ * ops waiver, never substitute zero.
+ */
+export function toDecimalCost(value: unknown): string | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  const plain = value.toFixed(12);
+  if (value !== 0 && Number(plain) === 0) return null;
+  return plain;
+}
+
+/**
  * Verify Gateway cost evidence for one invocation. Returns resolved with a
  * decimal cost string, not-found (retry silently later), or rejected
  * (alert + hold for ops — never auto-zeroed). Transport failures and
@@ -56,11 +71,13 @@ export async function resolveGatewayCost(
   if (log.model !== undefined && log.model !== expected.model) {
     return { state: "rejected", detail: "GATEWAY_IDENTITY_MISMATCH" };
   }
-  if ((log as { custom_cost?: unknown }).custom_cost !== undefined) {
+  const customCost = (log as { custom_cost?: unknown }).custom_cost;
+  // Cloudflare returns false for standard pricing; only overrides or
+  // malformed flags must be rejected.
+  if (customCost !== undefined && customCost !== false) {
     return { state: "rejected", detail: "UNAPPROVED_CUSTOM_COST" };
   }
-  if (typeof log.cost !== "number" || !Number.isFinite(log.cost) || log.cost < 0) {
-    return { state: "not-found" };
-  }
-  return { state: "resolved", logId: log.id, cost: String(log.cost) };
+  const cost = toDecimalCost(log.cost);
+  if (cost === null) return { state: "not-found" };
+  return { state: "resolved", logId: log.id, cost };
 }

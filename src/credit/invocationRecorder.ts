@@ -30,6 +30,7 @@ export interface CreditInvocationOutcome {
 
 /** Per-attempt lifecycle hooks consumed by the LLM adapter. */
 export interface CreditAttemptRecorder {
+  authorizeRetry?(): Promise<void>;
   registerInvocation(invocationId: string, model: string): Promise<void>;
   recordDispatch(invocationId: string, model: string): Promise<void>;
   recordOutcome(outcome: CreditInvocationOutcome): Promise<void>;
@@ -40,6 +41,7 @@ export interface CreditRecorderDeps {
   sso: SsoCreditBinding;
   nowMs: () => number;
   newInvocationId: () => string;
+  sendUsage?: (message: { outboxId: number; executionId: string }) => Promise<void>;
   /** Gateway reader for cost resolution. Required for fallback gating. */
   ai?: WorkersAiBinding;
   gatewayId?: string;
@@ -142,6 +144,9 @@ export function createCreditRecorder(ref: CreditOperationRef, deps: CreditRecord
   }
 
   return {
+    async authorizeRetry(): Promise<void> {
+      await this.authorizeFallback({ model: lastInvocation?.model ?? "" });
+    },
     async registerInvocation(invocationId: string, model: string): Promise<void> {
       let res;
       try {
@@ -196,7 +201,15 @@ export function createCreditRecorder(ref: CreditOperationRef, deps: CreditRecord
         // provider retry; the outbox event below still carries settlement
         // evidence and the stale sweep covers the missing row state.
       }
-      await deps.store.outboxAppend(ref.executionId, creditOutboxEvent(ref, outcome, now));
+      const outboxId = await deps.store.outboxAppend(ref.executionId, creditOutboxEvent(ref, outcome, now));
+      if (deps.sendUsage) {
+        try {
+          await deps.sendUsage({ outboxId, executionId: ref.executionId });
+        } catch {
+          // Durable outbox survives a queue failure; reconciliation retries.
+          // Accounting delivery must not cause the provider call to repeat.
+        }
+      }
     },
 
     /**

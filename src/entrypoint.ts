@@ -16,6 +16,7 @@ import { dispatchCareerChat } from "./gateway/dispatch.js";
 import type { DispatchDeps } from "./gateway/dispatch.js";
 import { cloudflareTransport } from "./integrations/llm/cloudflareAdapter.js";
 import { doBudgetStore, doExecutionStore, doRateStore } from "./services/stores.js";
+import { timeboxedSso } from "./credit/ssoCreditClient.js";
 import { verifyAssertion } from "./security/executionAuth.js";
 import { cancelExecution, getStatus } from "./gateway/status.js";
 import { WorkerError } from "./gateway/errors.js";
@@ -44,7 +45,8 @@ function depsFromEnv(env: Env): DispatchDeps {
     traceId: () => crypto.randomUUID(),
     // SSO wallet is optional at wiring time; chat admission fails closed
     // without it (DEPENDENCY_UNAVAILABLE), other features never touch it.
-    credit: env.SSO_SERVICE,
+    // Timeboxed: a wedged binding must deny fast, never hang the request.
+    credit: env.SSO_SERVICE ? timeboxedSso(env.SSO_SERVICE, 15_000) : undefined,
     // Raw binding for rebuilding a credit-tracked transport post-admission.
     aiBinding: env.AI,
     gatewayId: env.AI_GATEWAY_ID,
