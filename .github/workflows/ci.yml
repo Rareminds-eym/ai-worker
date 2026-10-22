@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      # The worker consumes the sibling protocol package via a file: dep.
+      # This independent checkout has no sibling, so CI checks the protocol
+      # repo out beside it (mirrors the rm2/ workspace layout) and builds it
+      # first — `npm ci` below fails loudly if the dep cannot resolve.
+      - uses: actions/checkout@v4
+        with:
+          repository: Rareminds-eym/skill-echosystem-packages
+          path: ../skill-echosystem-packages
+      - working-directory: ../skill-echosystem-packages/ai-protocol
+        run: npm ci --no-audit --no-fund
+      - working-directory: ../skill-echosystem-packages/ai-protocol
+        run: npm run build
+      - working-directory: ../skill-echosystem-packages/ai-protocol
+        run: npm run test:run
+      - run: npm ci --no-audit --no-fund
+      - run: npm run type-check
+      - run: npm run test:run
+      - run: npm run test:runtime
