@@ -1,0 +1,30 @@
+{
+  "name": "ai-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI agent runtime (ai-api) for SkillPassport and LTE: versioned persona agents behind one internal gateway. See README.md (blueprint) and docs/plans/ai-worker-architecture-and-migration.md.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "type-check": "tsc --noEmit",
+    "test": "vitest run",
+    "test:run": "vitest run",
+    "test:runtime": "vitest run --config vitest.workers.config.ts"
+  },
+  "dependencies": {
+    "@rareminds-eym/ai-protocol": "file:../skill-echosystem-packages/ai-protocol",
+    "zod": "3.24.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.22.0",
+    "@cloudflare/workers-types": "^5.20261005.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11",
+    "wrangler": "^4.147.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED"
+}
