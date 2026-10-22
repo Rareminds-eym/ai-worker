@@ -12,6 +12,13 @@ const OWNER = { userId: "u-1", product: "skillpassport" };
 const STRANGER = { userId: "u-9", product: "skillpassport" };
 
 describe("execution status", () => {
+  it('does not expose private video replay output through generic status or cancel', async () => {
+    const stores = fakeStores();
+    await stores.exec.createExecution('video', 1, { ...OWNER, action: 'orchestration.assist' });
+    await stores.exec.setTerminal('video', 'completed', JSON.stringify({ kind: 'video-replay-v1', result: 'private output' }), 2);
+    expect((await getStatus(deps(stores), 'video', OWNER)).result).toBeNull();
+    expect((await cancelExecution(deps(stores), 'video', OWNER)).result).toBeNull();
+  });
   it("reads owned running executions and denies unknown ones", async () => {
     const stores = fakeStores();
     await stores.exec.createExecution("e-1", 1, { ...OWNER, action: "careerTalentStrategist.chat" });

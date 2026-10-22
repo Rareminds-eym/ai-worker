@@ -19,6 +19,11 @@ crons = ["*/15 * * * *"]
 [vars]
 ENVIRONMENT = "local"
 ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:8788,http://localhost:8789,http://127.0.0.1:5173,http://127.0.0.1:8788,http://127.0.0.1:8789"
+# Product API origin for authorized evidence reads (configuration only).
+SKILLPASSPORT_URL = "http://127.0.0.1:8788"
+# Orchestrator-only Career path. Default-off; `on` / `rollout` opt in.
+ORCHESTRATOR_PILOT = "off"
+ORCHESTRATOR_PILOT_PERCENT = "0"
 
 # Workers AI binding for text generation (GLM default, Nemotron fallback).
 # Gateway routing comes from the AI_GATEWAY_ID secret/var (see .dev.vars.example).

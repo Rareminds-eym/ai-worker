@@ -1,4 +1,5 @@
 import { WorkerError } from "../gateway/errors.js";
+import { serializePlatformPromptPayload } from '@rareminds-eym/ai-protocol';
 
 export interface AssertionClaims {
   issuer: string;
@@ -8,6 +9,9 @@ export interface AssertionClaims {
   tenantId?: string;
   product: string;
   entitlements: string[];
+  /** Product-server projection of authenticated SSO roles; never browser input. */
+  roles?: string[];
+  promptHash?: string;
   issuedAt: number;
   expiresAt: number;
   /**
@@ -95,6 +99,11 @@ export async function verifyAssertion(
     deny("Assertion issued in the future");
   }
   if (!claims.action || !claims.userId || !claims.product) deny("Assertion missing required claims");
+  if (claims.promptHash !== undefined && (typeof claims.promptHash !== 'string' || !/^[a-f0-9]{64}$/.test(claims.promptHash))) deny('Assertion has malformed prompt binding');
+  if (claims.roles !== undefined && (!Array.isArray(claims.roles) || claims.roles.length > 16 ||
+    claims.roles.some(role => typeof role !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(role)))) {
+    deny('Assertion has malformed role claims');
+  }
   if (
     (claims.sessionId !== undefined && (typeof claims.sessionId !== "string" || claims.sessionId.length === 0)) ||
     (claims.operationId !== undefined &&
@@ -107,4 +116,19 @@ export async function verifyAssertion(
     deny("Assertion has malformed credit binding claims");
   }
   return claims;
+}
+
+export async function hashPlatformPrompt(input: unknown): Promise<string | undefined> {
+  const payload = serializePlatformPromptPayload(input);
+  if (payload === null) return undefined;
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(payload));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function verifyPlatformPromptBinding(claims: AssertionClaims, input: unknown, requireLegacySystem = false): Promise<void> {
+  const actual = await hashPlatformPrompt(input);
+  const object = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+  if (claims.promptHash !== undefined ? claims.promptHash !== actual : actual !== undefined && (object.prompt !== undefined || object.prompts !== undefined || requireLegacySystem)) {
+    throw new WorkerError('UNAUTHORIZED', 'Platform instructions do not match the signed execution');
+  }
 }

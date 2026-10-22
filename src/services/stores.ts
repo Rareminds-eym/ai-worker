@@ -1,6 +1,6 @@
 /**
  * Store interfaces over the DO ledgers. Gateway/coordinator depend on these
- * interfaces — never on `env` or stubs directly — so admission, idempotency
+ * interfaces â€” never on `env` or stubs directly â€” so admission, idempotency
  * and settlement stay unit-testable with fakes. The DO-backed implementations
  * below are thin RPC wrappers; their SQL is exercised in `wrangler dev`
  * and (later) pool-workers runtime tests.
@@ -60,7 +60,44 @@ export interface CreditInvocationRecord {
   error_kind: string | null;
 }
 
+/** Claim payload for a pinned context snapshot. */
+export interface ContextSnapshotClaim {
+  snapshotId: string;
+  rootId: string;
+  turnId: string;
+  taskId: string;
+  inputHash: string;
+  productId: string;
+  actorId: string;
+  /** Verified tenant, or '' when the product is not tenant-scoped. */
+  tenantId: string;
+  /** JSON-encoded resource references the snapshot depends on. */
+  resources: string;
+  now: number;
+  expiresAt: number;
+}
+
+/** Stored snapshot row. */
+export interface ContextSnapshotRecord {
+  snapshot_id: string;
+  root_id: string;
+  turn_id: string;
+  task_id: string;
+  input_hash: string;
+  product_id: string;
+  actor_id: string;
+  tenant_id: string;
+  resources: string;
+  bundle: string | null;
+  knowledge_version: string | null;
+  state: string;
+  created_at: number;
+  updated_at: number;
+  expires_at: number;
+}
+
 export interface IExecutionStore {
+  expireVideoReplayResults?(now: number, limit: number): Promise<void>;
   getExecution(id: string): Promise<ExecutionRecord | null>;
   createExecution(id: string, now: number, owner?: ExecutionOwner): Promise<void>;
   setTerminal(id: string, state: string, result: string | null, now: number): Promise<void>;
@@ -85,6 +122,7 @@ export interface IExecutionStore {
     feature: string;
     input_revision: string;
   } | null>;
+  expireAcceptedPlans(now: number, limit: number): Promise<number>;
   listUndelivered(limit: number): Promise<Array<{ id: number; execution_id: string }>>;
   listRunningBefore(cutoffMs: number, limit: number): Promise<Array<{ id: string; created_at: number }>>;
   prepareCreditInvocation(inv: CreditInvocationInput): Promise<boolean>;
@@ -93,6 +131,22 @@ export interface IExecutionStore {
   getCreditInvocation(invocationId: string): Promise<CreditInvocationRecord | null>;
   listStaleCreditInvocations(beforeMs: number, limit: number): Promise<Array<{ invocation_id: string; execution_id: string; operation_record_id: string; model: string }>>;
   markCreditStaleReported(invocationId: string, now: number): Promise<void>;
+  claimContextSnapshot(snapshot: ContextSnapshotClaim): Promise<boolean>;
+  getContextSnapshot(rootId: string, turnId: string, taskId: string): Promise<ContextSnapshotRecord | null>;
+  completeContextSnapshot(
+    rootId: string,
+    turnId: string,
+    taskId: string,
+    bundle: string,
+    knowledgeVersion: string | null,
+    now: number,
+    expiresAt: number,
+  ): Promise<boolean>;
+  deleteContextSnapshot(rootId: string, turnId: string, taskId: string): Promise<boolean>;
+  listExpiredContextSnapshots(
+    now: number,
+    limit: number,
+  ): Promise<Array<{ snapshot_id: string; root_id: string; turn_id: string; task_id: string }>>;
 }
 
 export interface IBudgetStore {
@@ -106,6 +160,7 @@ export interface IRateStore {
 
 /** Wire shape of the ExecutionLedger DO over RPC (all methods cross as promises). */
 interface ExecutionLedgerRpc {
+  expireVideoReplayResults(now: number, limit: number): Promise<void>;
   getExecution(
     id: string,
   ): Promise<{
@@ -151,6 +206,7 @@ interface ExecutionLedgerRpc {
     feature: string;
     input_revision: string;
   } | null>;
+  expireAcceptedPlans(now: number, limit: number): Promise<number>;
   listUndelivered(limit: number): Promise<Array<{ id: number; execution_id: string }>>;
   listRunningBefore(cutoffMs: number, limit: number): Promise<Array<{ id: string; created_at: number }>>;
   prepareCreditInvocation(inv: CreditInvocationInput): Promise<boolean>;
@@ -159,6 +215,22 @@ interface ExecutionLedgerRpc {
   getCreditInvocation(invocationId: string): Promise<CreditInvocationRecord | null>;
   listStaleCreditInvocations(beforeMs: number, limit: number): Promise<Array<{ invocation_id: string; execution_id: string; operation_record_id: string; model: string }>>;
   markCreditStaleReported(invocationId: string, now: number): Promise<void>;
+  claimContextSnapshot(snapshot: ContextSnapshotClaim): Promise<boolean>;
+  getContextSnapshot(rootId: string, turnId: string, taskId: string): Promise<ContextSnapshotRecord | null>;
+  completeContextSnapshot(
+    rootId: string,
+    turnId: string,
+    taskId: string,
+    bundle: string,
+    knowledgeVersion: string | null,
+    now: number,
+    expiresAt: number,
+  ): Promise<boolean>;
+  deleteContextSnapshot(rootId: string, turnId: string, taskId: string): Promise<boolean>;
+  listExpiredContextSnapshots(
+    now: number,
+    limit: number,
+  ): Promise<Array<{ snapshot_id: string; root_id: string; turn_id: string; task_id: string }>>;
 }
 
 interface RateLimiterRpc {
@@ -173,6 +245,7 @@ interface BudgetLedgerRpc {
 export function doExecutionStore(stub: DurableObjectStub): IExecutionStore {
   const rpc = stub as unknown as ExecutionLedgerRpc;
   return {
+    expireVideoReplayResults: (now, limit) => rpc.expireVideoReplayResults(now, limit),
     getExecution: (id) => rpc.getExecution(id),
     createExecution: (id, now, owner) => rpc.createExecution(id, now, owner),
     setTerminal: (id, state, result, now) => rpc.setTerminal(id, state, result, now),
@@ -206,6 +279,15 @@ export function doExecutionStore(stub: DurableObjectStub): IExecutionStore {
     putPlan: (operationId, executionId, manifestVersion, feature, inputRevision, now) =>
       rpc.putPlan(operationId, executionId, manifestVersion, feature, inputRevision, now),
     getPlan: (operationId) => rpc.getPlan(operationId),
+    expireAcceptedPlans: (now, limit) => rpc.expireAcceptedPlans(now, limit),
+    claimContextSnapshot: (snapshot) => rpc.claimContextSnapshot(snapshot),
+    getContextSnapshot: (rootId, turnId, taskId) =>
+      rpc.getContextSnapshot(rootId, turnId, taskId),
+    completeContextSnapshot: (rootId, turnId, taskId, bundle, knowledgeVersion, now, expiresAt) =>
+      rpc.completeContextSnapshot(rootId, turnId, taskId, bundle, knowledgeVersion, now, expiresAt),
+    deleteContextSnapshot: (rootId, turnId, taskId) =>
+      rpc.deleteContextSnapshot(rootId, turnId, taskId),
+    listExpiredContextSnapshots: (now, limit) => rpc.listExpiredContextSnapshots(now, limit),
   };
 }
 

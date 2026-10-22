@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSuggestedQuestions, runTutorSuggestions } from "../src/agents/senior-educator/tutor-suggestions.js";
-import { buildTutorSuggestionsMessages } from "../src/agents/senior-educator/prompts/skillpassport/tutor-suggestions-v1.js";
+import { buildTutorSuggestionsMessages } from "../src/agents/senior-educator/prompts/tutor-suggestions-v1.js";
 import { POLICY } from "../src/config/policy.js";
 import { dispatchEducator } from "../src/gateway/dispatchEducator.js";
 import { signAssertion } from "../src/security/executionAuth.js";
@@ -12,14 +12,19 @@ const policy = { models: ["m1"], maxTokens: 500, temperature: 0.7, timeoutMs: 50
 const input = { lessonTitle: "Fractions", moduleTitle: "Arithmetic", lessonContent: "A fraction is a part." };
 
 describe("tutor-suggestions prompt pack", () => {
-  it("mirrors the source template and interpolates inputs", () => {
+  it('uses caller-owned wording without adding a system message and rejects wrong-action prompts', () => {
+    const prompt = { id: 'seniorEducator.suggest', version: '1.0.0', user: 'PRODUCT QUESTION INSTRUCTIONS' };
+    expect(buildTutorSuggestionsMessages({ ...input, prompt })).toEqual([{ role: 'user', content: prompt.user }]);
+    expect(() => buildTutorSuggestionsMessages({ ...input, prompt: { ...prompt, id: 'other.action' } })).toThrow('another action');
+  });
+  it("keeps a generic question contract and interpolates factual inputs", () => {
     const messages = buildTutorSuggestionsMessages(input);
     expect(messages).toHaveLength(1);
     expect(messages[0]?.role).toBe("user");
-    expect(messages[0]?.content).toContain("## Lesson: Fractions");
-    expect(messages[0]?.content).toContain("## Module: Arithmetic");
+    expect(messages[0]?.content).toContain("Lesson: Fractions");
+    expect(messages[0]?.content).toContain("Module: Arithmetic");
     expect(messages[0]?.content).toContain("A fraction is a part.");
-    expect(messages[0]?.content).toContain('["Question 1?", "Question 2?", "Question 3?"]');
+    expect(messages[0]?.content).toContain('JSON array of strings');
   });
 });
 

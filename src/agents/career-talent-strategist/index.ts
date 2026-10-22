@@ -1,9 +1,9 @@
-import type { ChatEvent } from "@rareminds-eym/ai-protocol";
+import type { ChatEvent, ContextBundle } from "@rareminds-eym/ai-protocol";
 import { WorkerError } from "../../gateway/errors.js";
 import type { Meter, ModelPolicy, ModelTransport } from "../../integrations/llm/client.js";
 import type { CreditFallbackGate } from "../../integrations/llm/runner.js";
 import { streamWithFallback } from "../../integrations/llm/runner.js";
-import { buildCareerChatMessages } from "./prompts/skillpassport/v1.js";
+import { buildCareerChatMessages } from "./prompts/v1.js";
 
 export interface ChatTurnInput {
   conversationId: string;
@@ -13,6 +13,11 @@ export interface ChatTurnInput {
   /** Pages-assembled context (protocol 0.24.0, optional). Absent → bare prompt. */
   system?: string;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
+  /**
+   * Evidence prepared by the Context Specialist for this turn. When
+   * present, facts are composed separately from canonical platform instructions.
+   */
+  evidence?: ContextBundle;
 }
 
 /**
@@ -32,7 +37,11 @@ export async function* runChatTurn(
     for await (const chunk of streamWithFallback(
       transport,
       policy,
-      buildCareerChatMessages(input.message, { system: input.system, history: input.history }),
+      buildCareerChatMessages(input.message, {
+        system: input.system,
+        history: input.history,
+        ...(input.evidence ? { evidence: input.evidence } : {}),
+      }),
       meter,
       creditGate,
     )) {

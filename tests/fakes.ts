@@ -1,4 +1,8 @@
 import type { IBudgetStore, IExecutionStore, IRateStore } from "../src/services/stores.js";
+import type {
+  ContextSnapshotRecord,
+} from "../src/services/stores.js";
+import type { ContextSnapshotStore } from "../src/context/snapshot.js";
 import type { ModelTransport, StreamChunk } from "../src/integrations/llm/client.js";
 import type { SsoCreditBinding } from "../src/credit/ssoCreditClient.js";
 
@@ -16,7 +20,10 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
   }>();
   let outboxSeq = 0;
   const budgets = new Map<string, { cap: number; reserved: number; spent: number }>();
+  const { methods: snapshotStoreMethods, rows: snapshotRows } = snapshotState();
   const exec: IExecutionStore = {
+    ...snapshotStoreMethods,
+    listExpiredContextSnapshots: async (now, limit) => [...snapshotRows.values()].filter(row => row.expires_at <= now).slice(0, limit).map(row => ({ snapshot_id: row.snapshot_id, root_id: row.root_id, turn_id: row.turn_id, task_id: row.task_id })),
     getExecution: async (id) => executions.get(id) ?? null,
     createExecution: async (id, now, owner) => {
       if (!executions.has(id)) {
@@ -92,7 +99,7 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
       return [...executions.values()]
         .filter((r) => r.state === "running" && r.createdAt < cutoffMs)
         .slice(0, limit)
-        .map((r) => ({ id: r.id, createdAt: r.createdAt }));
+        .map((r) => ({ id: r.id, created_at: r.createdAt }));
     },
     recordUsage: async (executionId, event) => {
       if (usage.has(executionId)) return false;
@@ -165,6 +172,14 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
       return true;
     },
     getPlan: async (operationId) => plans.get(operationId) ?? null,
+    expireAcceptedPlans: async (now, limit) => {
+      let expired = 0;
+      for (const row of [...plans.values()].filter(row => row.feature === 'orchestrator.v2' && row.input_revision.startsWith('{"kind":"accepted",')).slice(0, limit)) {
+        const value = JSON.parse(row.input_revision);
+        if (value.expiresAt <= now) { row.input_revision = JSON.stringify({ kind: 'expired', inputHash: value.inputHash }); expired++; }
+      }
+      return expired;
+    },
   };
   const budget: IBudgetStore = {    reserve: async (executionId, cap, amount) => {
       const b = budgets.get(executionId) ?? { cap, reserved: 0, spent: 0 };
@@ -181,7 +196,7 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
       if (!b) return null;
       b.spent = actual;
       b.reserved = 0;
-      return { spent: b.spent, remaining: Math.max(0, b.cap - b.spent) };
+      return { spent: b.spent, remaining: Math.max(0, b.cap - b.spent), overBudget: b.spent > b.cap };
     },
   };
   const hits = new Map<string, number[]>();
@@ -258,4 +273,95 @@ export function sseTextToEvents(text: string): unknown[] {  return text
     .map((b) => b.trim())
     .filter((b) => b.startsWith("data:"))
     .map((b) => JSON.parse(b.slice(5).trim()) as unknown);
+}
+
+/** Local Workers AI wire adapter for routing tests; never makes network calls. */
+export function fakeAiFromTransport(transport: ModelTransport): import('../src/integrations/llm/cloudflareAdapter.js').WorkersAiBinding {
+  let latest: string | null = null;
+  const logs = new Map<string, import('../src/integrations/llm/cloudflareAdapter.js').GatewayLogEntry>();
+  return {
+    get aiGatewayLogId() { return latest; },
+    gateway: () => ({ getLog: async id => logs.get(id)! }),
+    async run(model, input, options) {
+      latest = crypto.randomUUID();
+      logs.set(latest, { id: latest, model, cost: 0.001, metadata: options?.gateway?.metadata });
+      const messages = input.messages as import('../src/integrations/llm/client.js').ChatMessage[];
+      const policy = { models: [model], maxTokens: input.max_completion_tokens as number, temperature: input.temperature as number, timeoutMs: 1000 };
+      if (!input.stream) {
+        const result = await transport.complete(model, messages, policy);
+        return { response: result.text, ...(result.usage ? { usage: { prompt_tokens: result.usage.inputTokens, completion_tokens: result.usage.outputTokens } } : {}) };
+      }
+      const iterator = transport.stream(model, messages, policy)[Symbol.asyncIterator]();
+      const encoder = new TextEncoder();
+      return new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const next = await iterator.next();
+            if (next.done || next.value.done) { controller.enqueue(encoder.encode('data: [DONE]\n\n')); controller.close(); return; }
+            const chunk = next.value;
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: chunk.text ?? '' } }], ...(chunk.usage ? { usage: { prompt_tokens: chunk.usage.inputTokens, completion_tokens: chunk.usage.outputTokens } } : {}) })}\n\n`));
+          } catch (error) { controller.error(error); }
+        },
+        async cancel() { await iterator.return?.(); },
+      });
+    },
+  };
+}
+
+/**
+ * In-memory context snapshot store with the same atomicity contract as the
+ * Durable Object: a unique scope index, so only one claim can win. The
+ * Durable Object behaviour itself is proven in tests/runtime.
+ */
+export function fakeSnapshotStore(): {
+  store: ContextSnapshotStore;
+  rows: Map<string, ContextSnapshotRecord>;
+} {
+  const { store, rows } = snapshotState();
+  return { store, rows };
+}
+
+/** Shared snapshot state + methods, used by both the execution store fake
+ *  and the standalone snapshot store. */
+function snapshotState(): {
+  store: ContextSnapshotStore;
+  rows: Map<string, ContextSnapshotRecord>;
+  methods: ContextSnapshotStore;
+} {
+  const rows = new Map<string, ContextSnapshotRecord>();
+  const key = (rootId: string, turnId: string, taskId: string) => `${rootId}|${turnId}|${taskId}`;
+  const methods: ContextSnapshotStore = {
+    claimContextSnapshot: async (claim) => {
+      const k = key(claim.rootId, claim.turnId, claim.taskId);
+      if (rows.has(k)) return false;
+      rows.set(k, {
+        snapshot_id: claim.snapshotId,
+        root_id: claim.rootId,
+        turn_id: claim.turnId,
+        task_id: claim.taskId,
+        input_hash: claim.inputHash,
+        product_id: claim.productId,
+        actor_id: claim.actorId,
+        tenant_id: claim.tenantId,
+        resources: claim.resources,
+        bundle: null,
+        knowledge_version: null,
+        state: "claimed",
+        created_at: claim.now,
+        updated_at: claim.now,
+        expires_at: claim.expiresAt,
+      });
+      return true;
+    },
+    getContextSnapshot: async (rootId, turnId, taskId) => rows.get(key(rootId, turnId, taskId)) ?? null,
+    completeContextSnapshot: async (rootId, turnId, taskId, bundle, knowledgeVersion, now, expiresAt) => {
+      const k = key(rootId, turnId, taskId);
+      const row = rows.get(k);
+      if (!row || row.state !== "claimed") return false;
+      rows.set(k, { ...row, bundle, knowledge_version: knowledgeVersion, state: "ready", updated_at: now, expires_at: expiresAt });
+      return true;
+    },
+    deleteContextSnapshot: async (rootId, turnId, taskId) => rows.delete(key(rootId, turnId, taskId)),
+  };
+  return { store: methods, rows, methods };
 }

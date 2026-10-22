@@ -1,4 +1,5 @@
 import { careerManifest } from "../agents/career-talent-strategist/manifest.js";
+import { educatorManifest } from '../agents/senior-educator/manifest.js';
 import type { RouterCatalogueEntry } from "./prompts/v1.js";
 
 /**
@@ -13,6 +14,17 @@ import type { RouterCatalogueEntry } from "./prompts/v1.js";
 const DOOR_EXECUTABLE: Record<string, string[]> = {
   [careerManifest.id]: ["chat", "keywords"],
 };
+
+/** Resource-bound actions cannot be planned from unrestricted help-box text. */
+export function buildExplicitTaskCatalogue(product: string): RouterCatalogueEntry[] {
+  const entries = buildFrontDoorCatalogue(product);
+  const features = (['suggest', 'tutor-chat', 'generate-material', 'summarize-video'] as const).filter(feature => educatorManifest.features[feature].enabled);
+  if (product === 'skillpassport' && features.length) entries.push({
+    agentId: educatorManifest.id, version: educatorManifest.version,
+    useWhen: 'explicit authorized course tutoring', features,
+  });
+  return entries;
+}
 
 /**
  * Per-product door catalogue. LTE has no v1-executable tasks (its only

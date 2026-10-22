@@ -10,7 +10,9 @@
     "type-check": "tsc --noEmit",
     "test": "vitest run",
     "test:run": "vitest run",
-    "test:runtime": "vitest run --config vitest.workers.config.ts"
+    "test:runtime": "vitest run --config vitest.workers.config.ts",
+    "knowledge:build": "node scripts/build-platform-knowledge.mjs",
+    "knowledge:check": "node scripts/build-platform-knowledge.mjs --check"
   },
   "dependencies": {
     "@rareminds-eym/ai-protocol": "file:../skill-echosystem-packages/ai-protocol",

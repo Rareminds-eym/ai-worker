@@ -65,6 +65,12 @@ export default {
     }
     const store = doExecutionStore(env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("v1")));
     const queue = env.USAGE_QUEUE;
+    ctx.waitUntil((async () => {
+      await store.expireAcceptedPlans(Date.now(), 25);
+      await store.expireVideoReplayResults?.(Date.now(), 25);
+      const expired = await store.listExpiredContextSnapshots(Date.now(), 25);
+      await Promise.all(expired.map(row => store.deleteContextSnapshot(row.root_id, row.turn_id, row.task_id)));
+    })().catch(() => { console.error(JSON.stringify({ level: 'error', kind: 'context-retention-failed' })); }));
     ctx.waitUntil(
       reconcile(
         {

@@ -5,6 +5,23 @@ import { toSseResponse } from "../src/gateway/streamSession.js";
 import { POLICY } from "../src/config/policy.js";
 import { fakeTransport, sseTextToEvents } from "./fakes.js";
 
+describe('terminal stream accounting', () => {
+  it('settles an unexpected iterator EOF as failure', async () => {
+    const settled: string[] = [];
+    const response = toSseResponse((async function* () { yield { type: 'delta' as const, sequence: 0, text: 'partial' }; })(), terminal => { settled.push(terminal.outcome); });
+    expect(await response.text()).toContain('Stream ended without a terminal event');
+    expect(settled).toEqual(['failed']);
+  });
+  it('settles an explicit partial event once as failure', async () => {
+    const settled: string[] = [];
+    const response = toSseResponse((async function* () {
+      yield { type: 'partial' as const, executionId: 'exec', text: 'partial', error: { code: 'PARTIAL_MODEL_OUTPUT', message: 'interrupted', requestId: 'r', retryable: false } };
+    })(), terminal => { settled.push(terminal.outcome); });
+    expect(await response.text()).toContain('"type":"partial"');
+    expect(settled).toEqual(['failed']);
+  });
+});
+
 const policy = {
   models: ["test-model"],
   maxTokens: 100,

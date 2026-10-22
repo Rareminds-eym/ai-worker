@@ -3,13 +3,10 @@ import {
   buildEducatorSystemPrompt,
   runEducatorMaterialTurn,
 } from "../src/agents/senior-educator/educator-material.js";
-import { buildWorksheetPrompt } from "../src/agents/senior-educator/prompts/skillpassport/worksheet-prompts-v1.js";
-import {
-  buildLessonPlanFromOutlinePrompt,
-  buildLessonPlanOutlinePrompt,
-  buildLessonPlanPrompt,
-} from "../src/agents/senior-educator/prompts/skillpassport/lesson-plan-prompts-v1.js";
+import { invokeTask } from '../src/orchestrator/invokeAgent.js';
+import { OrchestratorMaterialInputSchema } from '@rareminds-eym/ai-protocol';
 import { POLICY } from "../src/config/policy.js";
+import { WorkerError } from '../src/gateway/errors.js';
 import { dispatchEducator } from "../src/gateway/dispatchEducator.js";
 import { signAssertion } from "../src/security/executionAuth.js";
 import { fakeStores, fakeTransport, sseTextToEvents } from "./fakes.js";
@@ -76,70 +73,6 @@ const lessonPlan: LessonPlanConfig = {
   useTwoPass: false,
 };
 
-describe("worksheet prompt pack", () => {
-  it("builds all six templates from course content", () => {
-    const templates = [
-      "comprehensive",
-      "multiple_choice",
-      "short_answer",
-      "fill_in_blank",
-      "true_false",
-      "problem_solving",
-    ] as const;
-    for (const templateType of templates) {
-      const prompt = buildWorksheetPrompt({ ...worksheet, templateType }, course);
-      expect(prompt).toContain('"Biology 101"');
-      expect(prompt).toContain("10");
-    }
-    expect(() =>
-      buildWorksheetPrompt({ ...worksheet, templateType: "nope" } as never, course),
-    ).toThrow("Unknown worksheet template type");
-  });
-
-  it("honors answer-key and rubric toggles", () => {
-    expect(buildWorksheetPrompt(worksheet, course)).toContain("Answer Key:");
-    expect(
-      buildWorksheetPrompt({ ...worksheet, includeAnswerKey: false }, course),
-    ).toContain("student-facing only");
-  });
-});
-
-describe("lesson-plan prompt pack", () => {
-  it("builds all four templates with duration math", () => {
-    for (const templateType of ["standard", "udl", "5e", "project_based"] as const) {
-      const prompt = buildLessonPlanPrompt({ ...lessonPlan, templateType }, course);
-      expect(prompt).toContain("45-minute");
-      expect(prompt).toContain('"Mitosis"');
-    }
-    // 5E phase minutes for a 45-minute plan: 7/14/11/9/5 with 5-min floors.
-    const fiveE = buildLessonPlanPrompt({ ...lessonPlan, templateType: "5e" }, course);
-    expect(fiveE).toContain("## ENGAGE (7 min)");
-    expect(() =>
-      buildLessonPlanPrompt({ ...lessonPlan, templateType: "nope" } as never, course),
-    ).toThrow("Unknown lesson plan template type");
-  });
-
-  it("validates duration and course title like the source", () => {
-    expect(() => buildLessonPlanPrompt({ ...lessonPlan, duration: 10 }, course)).toThrow(
-      "at least 15 minutes",
-    );
-    expect(() =>
-      buildLessonPlanPrompt(lessonPlan, { ...course, courseTitle: "  " }),
-    ).toThrow("Course title is required");
-  });
-
-  it("builds outline and outline-grounded final prompts", () => {
-    const outline = buildLessonPlanOutlinePrompt(lessonPlan, course);
-    expect(outline).toContain("STRUCTURED OUTLINE");
-    const final = buildLessonPlanFromOutlinePrompt(lessonPlan, course, "OUTLINE-TEXT");
-    expect(final).toContain("USE THIS OUTLINE AS YOUR GUIDE");
-    expect(final).toContain("OUTLINE-TEXT");
-    expect(buildLessonPlanPrompt(lessonPlan, course, true)).toContain("STRUCTURED OUTLINE");
-    expect(buildLessonPlanPrompt(lessonPlan, course, true, "OUTLINE-TEXT")).toContain("OUTLINE-TEXT");
-    expect(buildLessonPlanPrompt(lessonPlan, course)).not.toContain("OUTLINE");
-  });
-});
-
 describe("educator system-prompt selection", () => {
   it("prefers lesson plans when both configs are present", () => {
     const both = buildEducatorSystemPrompt(course, worksheet, lessonPlan);
@@ -165,6 +98,37 @@ describe("educator-material runner", () => {
     requestId: "r-m",
     executionId: "e-m",
   };
+
+  it('preserves non-retryable admission failures in both material passes', async () => {
+    for (const useTwoPass of [false, true]) {
+      const transport = {
+        complete: async () => { throw new WorkerError('BUDGET_EXCEEDED', 'Root allowance exhausted'); },
+        stream: async function* () { throw new WorkerError('BUDGET_EXCEEDED', 'Root allowance exhausted'); },
+      };
+      const events = [];
+      for await (const event of runEducatorMaterialTurn(transport, basePolicy, meter(), {
+        ...turn, ...(useTwoPass ? { lessonPlanConfig: { ...lessonPlan, useTwoPass: true } } : {}),
+      })) events.push(event);
+      expect(events.at(-1)).toMatchObject({ type: 'failed', error: { code: 'BUDGET_EXCEEDED', retryable: false } });
+      expect(events.some(event => event.type === 'completed')).toBe(false);
+    }
+  });
+
+  it('uses product-owned single and two-pass prompts with bounded result insertion', async () => {
+    const messages: Array<Array<{ role: string; content: string }>> = [];
+    const transport = {
+      complete: async (_model: string, prompt: Array<{ role: string; content: string }>) => { messages.push(prompt); return { text: 'OUTLINE DATA', usage: { inputTokens: 1, outputTokens: 1 } }; },
+      stream: async function* (_model: string, prompt: Array<{ role: string; content: string }>) { messages.push(prompt); yield { text: 'material' }; yield { done: true }; },
+    };
+    for await (const _ of runEducatorMaterialTurn(transport, basePolicy, meter(), { ...turn, prompts: { single: { id: 'seniorEducator.generate-material', version: '1', system: 'PRODUCT MATERIAL', user: turn.message } } })) { /* drain */ }
+    expect(messages[0][0].content).toBe('PRODUCT MATERIAL');
+    for await (const _ of runEducatorMaterialTurn(transport, basePolicy, meter(), { ...turn, lessonPlanConfig: { ...lessonPlan, useTwoPass: true }, prompts: {
+      outline: { id: 'seniorEducator.generate-material.outline', version: '1', user: 'PRODUCT OUTLINE' },
+      final: { id: 'seniorEducator.generate-material.final', version: '1', parts: [{ text: 'PRODUCT FINAL ' }, { slot: 'outline' }] },
+    } })) { /* drain */ }
+    expect(messages[1][0].content).toBe('PRODUCT OUTLINE');
+    expect(messages[2][0].content).toBe('PRODUCT FINAL OUTLINE DATA');
+  });
 
 it("pins the Cloudflare source policy", () => {
 expect(POLICY["seniorEducator.generate-material"]).toMatchObject({
@@ -216,7 +180,7 @@ models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
     }
     expect(events[0]).toMatchObject({ type: "started", requestId: "r-m", executionId: "e-m" });
     expect(events[events.length - 1]).toMatchObject({ type: "completed", outcome: "answered" });
-    // messageCount 0 → opening phase temperature, educator 2000-token override.
+    // messageCount 0 â†’ opening phase temperature, educator 2000-token override.
     expect(seen[0]).toMatchObject({ maxTokens: 2000, temperature: 0.8 });
     const sent = seenMessages[0] as Array<{ role: string; content: string }>;
     expect(sent[0]?.role).toBe("system");
@@ -435,6 +399,37 @@ describe("generate-material dispatch", () => {
       expect(state).toBe("completed");
     } finally {
       educatorManifest.features["generate-material"].enabled = prev;
+    }
+  });
+});
+
+
+describe('resource-bound material invocation through the orchestrator', () => {
+  const evidence = { evidence: [{ kind: 'course.summary', reference: `course:${CONV}`, text: 'AUTHORIZED COURSE FACTS', source: 'skillpassport:courses' }], sources: ['skillpassport:courses'], missing: [], absent: [], stale: [], invalid: [], gatheredAt: new Date().toISOString() };
+  const inputFor = (twoPass: boolean) => OrchestratorMaterialInputSchema.parse({
+    courseId: CONV, conversationId: CONV, message: 'Create content', history: [], course, userRole: 'educator', messageCount: 0,
+    ...(twoPass ? { lessonPlanConfig: { ...lessonPlan, useTwoPass: true }, prompts: {
+      outline: { id: 'seniorEducator.generate-material.outline', version: '1.0.0', user: 'App outline instructions' },
+      final: { id: 'seniorEducator.generate-material.final', version: '1.0.0', parts: [{ text: 'App final instructions: ' }, { slot: 'outline' }] },
+    } } : { worksheetConfig: worksheet, prompts: { single: { id: 'seniorEducator.generate-material', version: '1.0.0', system: 'App material instructions', user: 'Create content' } } }),
+  });
+  it.each([false, true])('grounds every pass with authorized evidence (twoPass=%s)', async twoPass => {
+    const prompts: string[] = [];
+    const transport = {
+      complete: async (_model: string, messages: any[]) => { prompts.push(JSON.stringify(messages)); return { text: 'Outline', usage: null }; },
+      stream: async function* (_model: string, messages: any[]) { prompts.push(JSON.stringify(messages)); yield { text: 'Material' }; yield { done: true }; },
+    };
+    const task = await invokeTask('senior-educator', 'generate-material', inputFor(twoPass), { transport: transport as never, meter: meter(), requestId: 'r', executionId: 'e', evidence });
+    if (task.kind !== 'stream') throw new Error('expected stream');
+    const events = []; for await (const event of task.events) events.push(event);
+    expect(events.at(-1)).toMatchObject({ type: 'completed' });
+    expect(prompts).toHaveLength(twoPass ? 2 : 1);
+    expect(prompts.every(prompt => prompt.includes('AUTHORIZED COURSE FACTS'))).toBe(true);
+  });
+  it('rejects missing or wrong-course evidence before inference', async () => {
+    const transport = { complete: async () => { throw new Error('must not infer'); }, stream: async function* () { throw new Error('must not infer'); } };
+    for (const bundle of [undefined, { ...evidence, evidence: [{ ...evidence.evidence[0], reference: 'course:other' }] }]) {
+      await expect(invokeTask('senior-educator', 'generate-material', inputFor(false), { transport: transport as never, meter: meter(), requestId: 'r', executionId: 'e', evidence: bundle })).rejects.toMatchObject({ code: 'FEATURE_ACCESS_DENIED' });
     }
   });
 });

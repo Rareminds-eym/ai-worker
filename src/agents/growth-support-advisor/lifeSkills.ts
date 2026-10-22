@@ -1,9 +1,9 @@
 import type { Meter, ModelPolicy, ModelTransport } from "../../integrations/llm/client.js";
 import type { GrowthInput, GrowthOutput } from "./schemas.js";
-import { buildLifeSkillsPrompt } from "./prompts/skillpassport/v1.js";
+import { buildLifeSkillsPrompt } from "./prompts/v1.js";
 import { runBounded } from "./shared.js";
 
-/** DORMANT: practical-skills teaching voice. No contract, no goldens — never scheduled. */
+/** DORMANT: practical-skills teaching voice. No contract, no goldens â€” never scheduled. */
 export function runLifeSkills(
   transport: ModelTransport,
   policy: ModelPolicy,

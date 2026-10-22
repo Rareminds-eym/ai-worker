@@ -63,6 +63,34 @@ export class ExecutionLedger extends DurableObject<Env> {
         if (!idemCols.has("payload_hash")) {
           sql.exec(`ALTER TABLE idempotency ADD COLUMN payload_hash TEXT NOT NULL DEFAULT ''`);
         }
+        // Pinned context snapshot: the evidence selected for one stable
+        // root/turn/task. The unique scope index is the atomic claim — the
+        // first writer wins and a concurrent retry reads the winner's row
+        // instead of re-reading the product.
+        sql.exec(`CREATE TABLE IF NOT EXISTS context_snapshots (
+          snapshot_id TEXT PRIMARY KEY, root_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+          task_id TEXT NOT NULL, input_hash TEXT NOT NULL, product_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL, tenant_id TEXT NOT NULL DEFAULT '', resources TEXT NOT NULL, bundle TEXT,
+          knowledge_version TEXT, state TEXT NOT NULL DEFAULT 'claimed',
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+        )`);
+        sql.exec(`CREATE UNIQUE INDEX IF NOT EXISTS context_snapshots_scope_idx
+          ON context_snapshots (root_id, turn_id, task_id)`);
+        // Snapshot schema upgrade: ALTER is not idempotent, so columns are
+        // added only when missing. An older stored row keeps working and
+        // gains the newer columns.
+        const snapCols = new Set(
+          sql.exec<{ name: string }>(`PRAGMA table_info(context_snapshots)`).toArray().map((c) => c.name),
+        );
+        if (!snapCols.has("knowledge_version")) {
+          sql.exec(`ALTER TABLE context_snapshots ADD COLUMN knowledge_version TEXT`);
+        }
+        if (!snapCols.has("state")) {
+          sql.exec(`ALTER TABLE context_snapshots ADD COLUMN state TEXT NOT NULL DEFAULT 'claimed'`);
+        }
+        if (!snapCols.has("tenant_id")) {
+          sql.exec(`ALTER TABLE context_snapshots ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''`);
+        }
         return sql;
       });
     }
@@ -120,6 +148,15 @@ export class ExecutionLedger extends DurableObject<Env> {
       owner.product,
       owner.action,
     );
+  }
+
+  async expireVideoReplayResults(now: number, limit: number): Promise<void> {
+    const bounded = Math.max(1, Math.min(100, Math.floor(limit)));
+    (await this.storage()).exec(`UPDATE executions SET result = NULL WHERE id IN (
+      SELECT id FROM executions WHERE state = 'completed'
+      AND CASE WHEN json_valid(result) THEN json_extract(result, '$.kind') END = 'video-replay-v1'
+      AND CASE WHEN json_valid(result) THEN json_extract(result, '$.expiresAt') END <= ? LIMIT ?
+    )`, now, bounded);
   }
 
   async setTerminal(id: string, state: string, result: string | null, now: number): Promise<void> {
@@ -275,6 +312,22 @@ export class ExecutionLedger extends DurableObject<Env> {
     return row ?? null;
   }
 
+  /** Erase expired private prompt/task payloads while retaining the input hash tombstone. */
+  async expireAcceptedPlans(now: number, limit: number): Promise<number> {
+    const sql = await this.storage();
+    const rows = sql.exec<{ operation_id: string; input_revision: string }>(
+      `SELECT operation_id, input_revision FROM plans WHERE feature = 'orchestrator.v2'
+       AND input_revision LIKE '{"kind":"accepted",%' ORDER BY created_at ASC LIMIT ?`, Math.max(1, Math.min(100, limit)),
+    ).toArray();
+    let removed = 0;
+    for (const row of rows) {
+      const value = JSON.parse(row.input_revision) as { expiresAt: number; inputHash: string };
+      if (value.expiresAt > now) continue;
+      removed += sql.exec('UPDATE plans SET input_revision = ? WHERE operation_id = ? AND input_revision = ?', JSON.stringify({ kind: 'expired', inputHash: value.inputHash }), row.operation_id, row.input_revision).rowsWritten;
+    }
+    return removed;
+  }
+
   /**
    * Credit invocation lifecycle (30-credit plan). prepare is INSERT OR
    * IGNORE (registration replay safe); dispatch requires prepared state;
@@ -349,5 +402,149 @@ export class ExecutionLedger extends DurableObject<Env> {
       now,
       invocationId,
     );
+  }
+
+  // ── Pinned context snapshots ────────────────────────────────────────────
+
+  /**
+   * Atomic claim of the snapshot scope (root + turn + task).
+   *
+   * The unique scope index makes this the single winner: the first writer
+   * inserts, every concurrent or later caller writes zero rows and reads
+   * the winner's row instead. Returns true only for the winner.
+   */
+  async claimContextSnapshot(snapshot: {
+    snapshotId: string;
+    rootId: string;
+    turnId: string;
+    taskId: string;
+    inputHash: string;
+    productId: string;
+    actorId: string;
+    tenantId: string;
+    resources: string;
+    now: number;
+    expiresAt: number;
+  }): Promise<boolean> {
+    const cursor = (await this.storage()).exec(
+      `INSERT OR IGNORE INTO context_snapshots
+       (snapshot_id, root_id, turn_id, task_id, input_hash, product_id, actor_id, tenant_id,
+        resources, bundle, knowledge_version, state, created_at, updated_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'claimed', ?, ?, ?)`,
+      snapshot.snapshotId,
+      snapshot.rootId,
+      snapshot.turnId,
+      snapshot.taskId,
+      snapshot.inputHash,
+      snapshot.productId,
+      snapshot.actorId,
+      snapshot.tenantId,
+      snapshot.resources,
+      snapshot.now,
+      snapshot.now,
+      snapshot.expiresAt,
+    );
+    return cursor.rowsWritten > 0;
+  }
+
+  async getContextSnapshot(rootId: string, turnId: string, taskId: string): Promise<{
+    snapshot_id: string;
+    root_id: string;
+    turn_id: string;
+    task_id: string;
+    input_hash: string;
+    product_id: string;
+    actor_id: string;
+    tenant_id: string;
+    resources: string;
+    bundle: string | null;
+    knowledge_version: string | null;
+    state: string;
+    created_at: number;
+    updated_at: number;
+    expires_at: number;
+  } | null> {
+    const row = (await this.storage())
+      .exec<{
+        snapshot_id: string;
+        root_id: string;
+        turn_id: string;
+        task_id: string;
+        input_hash: string;
+        product_id: string;
+        actor_id: string;
+        tenant_id: string;
+        resources: string;
+        bundle: string | null;
+        knowledge_version: string | null;
+        state: string;
+        created_at: number;
+        updated_at: number;
+        expires_at: number;
+      }>(
+        `SELECT snapshot_id, root_id, turn_id, task_id, input_hash, product_id, actor_id,
+                tenant_id, resources, bundle, knowledge_version, state, created_at, updated_at,
+                expires_at
+         FROM context_snapshots WHERE root_id = ? AND turn_id = ? AND task_id = ?`,
+        rootId,
+        turnId,
+        taskId,
+      )
+      .toArray()[0];
+    return row ?? null;
+  }
+
+  /**
+   * Store the prepared evidence. Only the claim owner may complete a
+   * snapshot, and only while it is still 'claimed' — a completed snapshot is
+   * never overwritten.
+   */
+  async completeContextSnapshot(
+    rootId: string,
+    turnId: string,
+    taskId: string,
+    bundle: string,
+    knowledgeVersion: string | null,
+    now: number,
+    expiresAt: number,
+  ): Promise<boolean> {
+    const cursor = (await this.storage()).exec(
+      `UPDATE context_snapshots SET bundle = ?, knowledge_version = ?, state = 'ready',
+              updated_at = ?, expires_at = ?
+       WHERE root_id = ? AND turn_id = ? AND task_id = ? AND state = 'claimed'`,
+      bundle,
+      knowledgeVersion,
+      now,
+      expiresAt,
+      rootId,
+      turnId,
+      taskId,
+    );
+    return cursor.rowsWritten > 0;
+  }
+
+  /** Retention: drop an expired snapshot so the scope can be claimed again. */
+  async deleteContextSnapshot(rootId: string, turnId: string, taskId: string): Promise<boolean> {
+    const cursor = (await this.storage()).exec(
+      "DELETE FROM context_snapshots WHERE root_id = ? AND turn_id = ? AND task_id = ?",
+      rootId,
+      turnId,
+      taskId,
+    );
+    return cursor.rowsWritten > 0;
+  }
+
+  /** Bounded retention sweep: oldest expired snapshots first. */
+  async listExpiredContextSnapshots(now: number, limit: number): Promise<
+    Array<{ snapshot_id: string; root_id: string; turn_id: string; task_id: string }>
+  > {
+    return (await this.storage())
+      .exec<{ snapshot_id: string; root_id: string; turn_id: string; task_id: string }>(
+        `SELECT snapshot_id, root_id, turn_id, task_id FROM context_snapshots
+         WHERE expires_at <= ? ORDER BY expires_at ASC LIMIT ?`,
+        now,
+        Math.max(1, Math.min(100, limit)),
+      )
+      .toArray();
   }
 }

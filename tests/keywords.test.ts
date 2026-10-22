@@ -3,7 +3,7 @@ import { runKeywords } from "../src/agents/career-talent-strategist/keywords.js"
 import {
   KEYWORDS_SYSTEM,
   buildKeywordsMessages,
-} from "../src/agents/career-talent-strategist/prompts/skillpassport/keywords-v1.js";
+} from "../src/agents/career-talent-strategist/prompts/keywords-v1.js";
 import { POLICY } from "../src/config/policy.js";
 import { dispatchCareerChat } from "../src/gateway/dispatch.js";
 import { signAssertion } from "../src/security/executionAuth.js";
@@ -22,12 +22,27 @@ const meter = (): Meter => ({
 });
 
 describe("keywords prompt pack", () => {
-  it("mirrors the source handler contract", () => {
+  it("keeps only generic keyword formatting without product expansion wording", () => {
     expect(KEYWORDS_SYSTEM).toContain("comma-separated");
     expect(KEYWORDS_SYSTEM).toContain("no explanations");
     const messages = buildKeywordsMessages("  Nursing  ");
     expect(messages[1]?.content).toContain('Field of Study: "Nursing"');
-    expect(messages[1]?.content).toContain("Certifications and qualifications");
+    expect(messages[1]?.content).not.toContain("Certifications and qualifications");
+  });
+
+  it('uses a bounded product-owned prompt and refuses another action before model spend', async () => {
+    const prompt = { id: 'careerTalentStrategist.keywords', version: '1.0.0', system: 'PRODUCT SYSTEM', user: 'PRODUCT FIELD EXPANSION' };
+    let received: unknown;
+    let calls = 0;
+    const transport: ModelTransport = {
+      complete: async (_model, messages) => { calls++; received = messages; return { text: 'alpha, beta', usage: { inputTokens: 2, outputTokens: 2 } }; },
+      stream: async function* () {},
+    };
+    expect(await runKeywords(transport, policy, meter(), { field: 'Physics', prompt })).toEqual({ keywords: ['alpha', 'beta'] });
+    expect(received).toEqual([{ role: 'system', content: 'PRODUCT SYSTEM' }, { role: 'user', content: 'PRODUCT FIELD EXPANSION' }]);
+    await expect(runKeywords(transport, policy, meter(), { field: 'Physics', prompt: { ...prompt, id: 'other.action' } })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(runKeywords(transport, policy, meter(), { field: 'Physics', prompt: { ...prompt, system: 'x'.repeat(12001) } })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(calls).toBe(1);
   });
 
 it("pins the source policy (GLM/Nemotron chain, 500 tokens, 0.3)", () => {

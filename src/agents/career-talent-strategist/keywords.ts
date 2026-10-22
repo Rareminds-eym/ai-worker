@@ -1,9 +1,10 @@
 import { KeywordsOutputSchema } from "@rareminds-eym/ai-protocol";
-import type { KeywordsOutput } from "@rareminds-eym/ai-protocol";
+import type { KeywordsOutput, KeywordsInput } from "@rareminds-eym/ai-protocol";
 import { WorkerError } from "../../gateway/errors.js";
 import type { Meter, ModelPolicy, ModelTransport } from "../../integrations/llm/client.js";
 import { chatWithFallback } from "../../integrations/llm/runner.js";
-import { buildKeywordsMessages } from "./prompts/skillpassport/keywords-v1.js";
+import type { CreditFallbackGate } from '../../integrations/llm/runner.js';
+import { buildKeywordsMessages } from "./prompts/keywords-v1.js";
 
 /**
  * Thin keywords runner: prompt assembly, one bounded model call, parse to a
@@ -14,9 +15,10 @@ export async function runKeywords(
   transport: ModelTransport,
   policy: ModelPolicy,
   meter: Meter,
-  input: { field: string },
+  input: KeywordsInput,
+  creditGate?: CreditFallbackGate,
 ): Promise<KeywordsOutput> {
-  const outcome = await chatWithFallback(transport, policy, buildKeywordsMessages(input.field), meter);
+  const outcome = await chatWithFallback(transport, policy, buildKeywordsMessages(input.field, input.prompt), meter, creditGate);
   const keywords = outcome.text
     .split(/[\n,]/)
     .map((part) => part.replace(/^([-*•]\s+|\d+[.)]\s+)/, "").trim())

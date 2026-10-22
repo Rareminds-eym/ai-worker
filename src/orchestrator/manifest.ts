@@ -1,4 +1,9 @@
-/** AI Orchestration Lead front-door manifest. Dormant until the full §3.1 gate evidence exists. */
+/**
+ * AI Orchestration Lead front-door manifest.
+ * The front door is live: `admitOrchestrator` gates every request on
+ * `isFrontDoorEnabled()` (src/gateway/admission.ts). Its catalogue still
+ * covers SkillPassport Career chat/keywords only — LTE returns unsupported.
+ */
 export const ORCHESTRATOR_AGENT_ID = "ai-orchestration-lead" as const;
 export const ORCHESTRATOR_AGENT_VERSION = "1.0.0" as const;
 

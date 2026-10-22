@@ -1,7 +1,7 @@
 import { parseCareerRequest } from "@rareminds-eym/ai-protocol";
 import type { CareerRequest, EducatorRequest } from "@rareminds-eym/ai-protocol";
 import { parseEducatorRequest } from "@rareminds-eym/ai-protocol";
-import { OrchestratorRequestSchema } from "@rareminds-eym/ai-protocol";
+import { OrchestratorRequestSchema, parseOrchestratorRequestInput } from "@rareminds-eym/ai-protocol";
 import {
   CAREER_AGENT_ID,
   getFeaturePolicy as getCareerFeaturePolicy,
@@ -12,11 +12,12 @@ import { resolveAction } from "../coordinator/actionRegistry.js";
 import { frontDoorFeatureKey } from "../config/features.js";
 import { POLICY } from "../config/policy.js";
 import { WorkerError } from "./errors.js";
-import { verifyAssertion } from "../security/executionAuth.js";
+import { verifyAssertion, verifyPlatformPromptBinding } from "../security/executionAuth.js";
 import type { AssertionClaims } from "../security/executionAuth.js";
 import type { IBudgetStore, IExecutionStore, IRateStore } from "../services/stores.js";
 import { beginCreditOperation } from "../credit/ssoCreditClient.js";
 import type { CreditOperationContext, SsoCreditBinding } from "../credit/ssoCreditClient.js";
+import { requireAppInstructions, requireApprovedAppPromptVersion } from '../prompts/platform.js';
 
 export interface Admission {
   executionId: string;
@@ -163,6 +164,7 @@ async function admitAction(
   }
   checkIssuer(claims);
   const route = resolveAction(request.actor.product, method, request.feature);
+  await verifyPlatformPromptBinding(claims, request.input);
   const policy = POLICY[`${method}.${request.feature}`];
   if (!policy) throw new WorkerError("INTERNAL_ERROR", `Missing policy for feature '${request.feature}'`);
   if (!claims.entitlements.includes(policy.featureKey)) {
@@ -322,6 +324,8 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
     throw new WorkerError("INVALID_INPUT", "Invalid orchestrator request");
   }
   const request = parsed.data;
+  const explicit = parseOrchestratorRequestInput(request.input);
+  if (explicit?.kind === 'task' && explicit.task.action === 'seniorEducator.summarize-video' && explicit.task.input.jobId !== request.operationId) throw new WorkerError('INVALID_INPUT', 'Video operation must match its job identity');
   const claims = await verifyAssertion(deps.assertSecret, request.executionAssertion, {
     audience: "ai-api",
     nowMs: deps.nowMs(),
@@ -334,6 +338,10 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
   }
   checkIssuer(claims);
   const featureKey = frontDoorFeatureKey(request.actor.product);
+  const promptInput = 'kind' in request.input && request.input.kind === 'task' ? request.input.task.input : request.input;
+  await verifyPlatformPromptBinding(claims, promptInput, 'kind' in request.input);
+  if ('kind' in request.input && request.input.kind === 'assist' && request.input.prompt &&
+    (request.input.prompt.id !== 'orchestration.assist' || request.input.prompt.user !== request.input.message)) throw new WorkerError('INVALID_INPUT', 'Platform assist prompt does not match this turn');
   if (!featureKey) {
     throw new WorkerError("INVALID_INPUT", `Unknown product '${request.actor.product}'`);
   }
@@ -342,6 +350,7 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
   if (!claims.entitlements.includes(featureKey)) {
     throw new WorkerError("FEATURE_ACCESS_DENIED", `Missing entitlement '${featureKey}'`);
   }
+  if (claims.product === 'skillpassport') requireAppInstructions(parseOrchestratorRequestInput(request.input)!);
   const now = deps.nowMs();
   const admitted = await deps.rateStore.checkAndHit(
     `user:${claims.userId}:orchestrator.assist`,
@@ -367,8 +376,28 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
     action: ORCHESTRATOR_ASSIST_ACTION,
     input: request.input,
   });
+  // A lost begin acknowledgement can leave a failed local root with an active
+  // remote operation. Repeating the same begin identity recovers that operation;
+  // this path only closes accounting and never dispatches another inference.
+  const recoverFailedRoot = async (id: string) => {
+    const execution = await deps.execStore.getExecution(id);
+    if (execution?.state !== 'failed') return;
+    const canonical = parseOrchestratorRequestInput(request.input)!;
+    if (claims.product !== 'skillpassport' || (canonical.kind === 'task' && canonical.task.action !== 'careerTalentStrategist.chat')) return;
+    const chat = canonical.kind === 'assist' ? canonical : canonical.task.input;
+    checkCreditBinding(claims, request.operationId, chat);
+    if (!deps.credit) throw new WorkerError('DEPENDENCY_UNAVAILABLE', 'Credit service not configured');
+    const recovered = await beginCreditOperation(deps.credit, {
+      userId: claims.userId, operationId: request.operationId, executionId: id,
+      sessionId: (chat as { conversationId: string }).conversationId,
+      action: ORCHESTRATOR_ASSIST_ACTION, payloadHash,
+    });
+    const closed = await deps.credit.finishCareerOperation({ operationRecordId: recovered.operationRecordId, state: 'cancelled' });
+    if (!closed.ok && closed.error !== 'PENDING_COST') throw new WorkerError('DEPENDENCY_UNAVAILABLE', 'Credit operation recovery could not be confirmed');
+  };
   if (prior) {
     checkIdentityMatch(prior, request.actor.actorId, ORCHESTRATOR_ASSIST_ACTION, payloadHash, request.operationId);
+    await recoverFailedRoot(prior.executionId);
     return {
       executionId: prior.executionId,
       requestId: request.requestId,
@@ -380,6 +409,8 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
       credit: null,
     };
   }
+  if (claims.product === 'skillpassport') requireApprovedAppPromptVersion(parseOrchestratorRequestInput(request.input)!);
+  if (request.replayOnly) throw new WorkerError('AI_REQUEST_IN_PROGRESS', 'No admitted execution is available to replay');
   const executionId = deps.newExecutionId();
   await deps.execStore.createExecution(executionId, now, {
     userId: claims.userId,
@@ -395,6 +426,7 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
     const race = await deps.execStore.getIdempotentOp(request.operationId);
     if (!race) throw new WorkerError("INTERNAL_ERROR", "Idempotency record lost");
     checkIdentityMatch(race, request.actor.actorId, ORCHESTRATOR_ASSIST_ACTION, payloadHash, request.operationId);
+    await recoverFailedRoot(race.executionId);
     return {
       executionId: race.executionId,
       requestId: request.requestId,
@@ -406,8 +438,32 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
       credit: null,
     };
   }
+  const canonical = parseOrchestratorRequestInput(request.input)!;
+  const paidCareer = claims.product === 'skillpassport' &&
+    (canonical.kind === 'assist' || canonical.task.action === 'careerTalentStrategist.chat');
+  let credit: Admission['credit'] = null;
+  if (paidCareer) {
+    const chat = canonical.kind === 'assist' ? canonical : canonical.task.input;
+    try {
+      checkCreditBinding(claims, request.operationId, chat);
+      if (!deps.credit) throw new WorkerError('DEPENDENCY_UNAVAILABLE', 'Credit service not configured');
+      const sessionId = (chat as { conversationId: string }).conversationId;
+      const context = await beginCreditOperation(deps.credit, {
+        userId: claims.userId, operationId: request.operationId, executionId,
+        sessionId, action: ORCHESTRATOR_ASSIST_ACTION, payloadHash,
+      });
+      credit = { ...context, sessionId };
+    } catch (error) {
+      try { await deps.execStore.transitionTerminal(executionId, 'failed', error instanceof WorkerError ? error.code : 'INTERNAL_ERROR', deps.nowMs()); } catch { /* existing stale-execution reconciler repairs terminal marking */ }
+      throw error;
+    }
+  }
   const reserved = await deps.budgetStore.reserve(executionId, policy.budgetCapTokens, policy.budgetCapTokens);
   if (!reserved) {
+    if (credit && deps.credit) {
+      try { await deps.credit.finishCareerOperation({ operationRecordId: credit.operationRecordId, state: 'cancelled' }); } catch { /* canonical SSO recovery owns unresolved closure */ }
+    }
+    try { await deps.execStore.transitionTerminal(executionId, 'failed', 'BUDGET_EXCEEDED', deps.nowMs()); } catch { /* stale-execution reconciliation */ }
     throw new WorkerError("BUDGET_EXCEEDED", "Request budget cannot be reserved");
   }
   return {
@@ -418,6 +474,6 @@ export async function admitOrchestrator(deps: AdmissionDeps, body: unknown): Pro
     route,
     budgetCapTokens: policy.budgetCapTokens,
     duplicate: false,
-    credit: null,
+    credit,
   };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { chatWithFallback, streamWithFallback } from "../src/integrations/llm/runner.js";
 import { WorkerError } from "../src/gateway/errors.js";
 import { fakeTransport } from "./fakes.js";
-import { CAREER_CHAT_SYSTEM, buildCareerChatMessages } from "../src/agents/career-talent-strategist/prompts/skillpassport/v1.js";
+import { CAREER_CHAT_SYSTEM, buildCareerChatMessages } from "../src/agents/career-talent-strategist/prompts/v1.js";
 import { INCLUSIVE_AI_STANDARD_V1 } from "../src/prompts/shared/inclusive.js";
 
 const policy = { models: ["m1", "m2"], maxTokens: 100, temperature: 0, timeoutMs: 1000 };
@@ -18,6 +18,43 @@ const meter = () => {
 };
 
 describe("model fallback runner", () => {
+  it("does not restart a partially emitted answer on another model", async () => {
+    const models: string[] = [];
+    const failure = new WorkerError("DOWNSTREAM_TIMEOUT", "interrupted");
+    const transport = {
+      complete: async () => ({ text: "", usage: null }),
+      stream: async function* (model: string) {
+        models.push(model);
+        yield { text: "partial answer" };
+        throw failure;
+      },
+    };
+    const seen: string[] = [];
+    const m = meter();
+    await expect((async () => {
+      for await (const chunk of streamWithFallback(transport, policy, messages, m)) {
+        if (chunk.text) seen.push(chunk.text);
+      }
+    })()).rejects.toBe(failure);
+    expect(models).toEqual(["m1"]);
+    expect(seen).toEqual(["partial answer"]);
+    expect(m.calls).toMatchObject([{ label: "stream-failed", model: "m1" }]);
+  });
+
+  it("can fall back when a stream fails before emitting text", async () => {
+    const transport = {
+      complete: async () => ({ text: "", usage: null }),
+      stream: async function* (model: string) {
+        if (model === "m1") throw new WorkerError("DOWNSTREAM_TIMEOUT", "unavailable");
+        yield { text: "answer" };
+      },
+    };
+    const seen: string[] = [];
+    for await (const chunk of streamWithFallback(transport, policy, messages, meter())) {
+      if (chunk.text) seen.push(chunk.text);
+    }
+    expect(seen).toEqual(["answer"]);
+  });
   it("advances on retryable/invalid failures and stops on decided ones", async () => {
     const flaky = (() => {
       let n = 0;

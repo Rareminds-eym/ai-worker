@@ -20,7 +20,9 @@ import {
   buildNotableQuotesMessages,
   buildQuizQuestionsMessages,
   buildVideoSummaryMessages,
-} from "./prompts/skillpassport/video-summary-v1.js";
+} from "./prompts/video-v1.js";
+import { platformMessages, renderPlatformTemplate } from '../../prompts/platform.js';
+import { WorkerError } from '../../gateway/errors.js';
 
 /**
  * Parse one model response to JSON, returning undefined on any failure.
@@ -63,9 +65,12 @@ async function completeJson(
   maxTokens: number,
 ): Promise<Record<string, unknown> | undefined> {
   try {
-    const outcome = await chatWithFallback(transport, { ...policy, maxTokens }, messages, meter);
+    const outcome = await chatWithFallback(transport, { ...policy, maxTokens: Math.min(policy.maxTokens, maxTokens) }, messages, meter);
     return tryParseObject(outcome.text);
-  } catch {
+  } catch (error) {
+    // Admission/accounting decisions must survive optional-output degradation.
+    // Retrying a decided denial can duplicate spend or hide an exhausted root.
+    if (error instanceof WorkerError && !['DEPENDENCY_UNAVAILABLE', 'DOWNSTREAM_TIMEOUT', 'INVALID_MODEL_OUTPUT'].includes(error.code)) throw error;
     return undefined;
   }
 }
@@ -74,8 +79,8 @@ async function completeJson(
  * Bounded summarize-video runner. Mirrors the source orchestration in
  * `ai-video-summarizer.ts`: summary first (quiz/flashcards consume it),
  * then quotes + quiz + flashcards in parallel. Every piece degrades to its
- * empty fallback on transport/parse/validation failure — this runner never
- * throws (source parity: each generator catches its own errors and Pages
+ * empty fallback on transport/parse/validation failure. Decided admission or
+ * accounting failures propagate (each generator otherwise mirrors Pages,
  * additionally `.catch → []`s quiz/flashcards).
  */
 export async function runSummarizeVideo(
@@ -86,11 +91,20 @@ export async function runSummarizeVideo(
 ): Promise<SummarizeVideoOutput> {
   const transcript = input.transcript ?? "";
   const segments = input.segments ?? [];
+  const root = 'seniorEducator.summarize-video';
+  const pack = input.prompts;
+  if (pack) {
+    platformMessages(pack.summary, `${root}.summary`);
+    platformMessages(pack.quotes, `${root}.quotes`);
+    if (input.enableQuiz && !pack.quiz || input.enableFlashcards && !pack.flashcards) throw new WorkerError('INVALID_INPUT', 'Video prompt pack is incomplete');
+    if (pack.quiz) renderPlatformTemplate(pack.quiz, `${root}.quiz`, { summary: '', keyPoints: '' });
+    if (pack.flashcards) renderPlatformTemplate(pack.flashcards, `${root}.flashcards`, { keyPoints: '', topics: '' });
+  }
   const summaryData = await completeJson(
     transport,
     policy,
     meter,
-    buildVideoSummaryMessages(transcript, segments),
+    pack ? platformMessages(pack.summary, `${root}.summary`) : buildVideoSummaryMessages(transcript, segments),
     4000,
   );
   const summary = typeof summaryData?.summary === "string" ? summaryData.summary.slice(0, 20000) : "";
@@ -102,12 +116,12 @@ export async function runSummarizeVideo(
     ? summaryData.topics.filter((t): t is string => typeof t === "string").map((t) => t.slice(0, 256)).slice(0, 32)
     : [];
   const [quotesData, quizData, flashcardsData] = await Promise.all([
-    completeJson(transport, policy, meter, buildNotableQuotesMessages(segments), 2000),
+    completeJson(transport, policy, meter, pack ? platformMessages(pack.quotes, `${root}.quotes`) : buildNotableQuotesMessages(segments), 2000),
     input.enableQuiz
-      ? completeJson(transport, policy, meter, buildQuizQuestionsMessages(transcript, summary, keyPoints), 3000)
+      ? completeJson(transport, policy, meter, pack?.quiz ? renderPlatformTemplate(pack.quiz, `${root}.quiz`, { summary, keyPoints: keyPoints.join('\n') }) : buildQuizQuestionsMessages(transcript, summary, keyPoints), 3000)
       : Promise.resolve(undefined),
     input.enableFlashcards
-      ? completeJson(transport, policy, meter, buildFlashcardsMessages(transcript, keyPoints, topics), 3000)
+      ? completeJson(transport, policy, meter, pack?.flashcards ? renderPlatformTemplate(pack.flashcards, `${root}.flashcards`, { keyPoints: keyPoints.join('\n'), topics: topics.join(', ') }) : buildFlashcardsMessages(transcript, keyPoints, topics), 3000)
       : Promise.resolve(undefined),
   ]);
   const quotes: NotableQuote[] = filterValid(quotesData?.quotes, NotableQuoteSchema).slice(0, 16);

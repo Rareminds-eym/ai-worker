@@ -1,5 +1,7 @@
 # AI Worker: architecture, file skeleton and application migration
 
+Current V2 design: [V2.md](V2.md). Current implementation, paused/deferred work and verification: [V2-Progress-Register.md](V2-Progress-Register.md). These are the only active V2 records. The earlier architecture below is reference material; its direct-persona entry and worker-owned product-prompt decisions are superseded by V2.
+
 Status: final architecture blueprint, revision 1.1 (2026-09-10; audit corrections). Finalization applies to the design and ownership decisions; this document does not implement or certify the worker, application migration or production readiness. Per-action contracts and operational values in Section 12 remain mandatory implementation gates.
 
 Consistency reviewed: 2026-09-10 across the six runtime identities, dual-entry contracts, tools, context, Workflows and migration gates. Earlier source inventories remain migration evidence to recheck at cutover, not a fresh deployment audit. Scope: SkillPassport and LTE, using named RPC contracts, one internal execution gateway, a prompted orchestrator, personalized domain specialists, durable Workflows and end-to-end tracing. Deployment and database state are not verified by this document.

@@ -7,6 +7,18 @@ import { describe, expect, it } from "vitest";
  * admissions serialize (exactly-once idempotency, capped budgets/rate).
  */
 describe("ledger atomicity under concurrency", () => {
+  it('expires only bounded completed video replay payloads while preserving execution identity', async () => {
+    const stub = env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName('video-replay-retention'));
+    for (const [id, result] of [['expired', JSON.stringify({ kind: 'video-replay-v1', expiresAt: 1000 })],
+      ['fresh', JSON.stringify({ kind: 'video-replay-v1', expiresAt: 5000 })], ['other', 'completed']]) {
+      await stub.createExecution(id, 1);
+      await stub.setTerminal(id, 'completed', result, 2);
+    }
+    await stub.expireVideoReplayResults(2000, 25);
+    expect(await stub.getExecution('expired')).toMatchObject({ id: 'expired', state: 'completed', result: null });
+    expect((await stub.getExecution('fresh'))?.result).toContain('5000');
+    expect((await stub.getExecution('other'))?.result).toBe('completed');
+  });
   it("admits one winner for racing duplicate operations", async () => {
     const stub = env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("race-op"));
     const results = await Promise.all(

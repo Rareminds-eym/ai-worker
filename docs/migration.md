@@ -1,6 +1,6 @@
 # Migration record — Career Chat vertical slice (v1)
 
-Status: **implemented + locally verified**. Not staged, not activated, no callers flipped.
+Historical migration evidence only. Use [the V2 design](../V2.md) and [the sole current progress register](../V2-Progress-Register.md) for present behavior and remaining work. Older versions, test totals, direct-persona flows and caller/activation claims below describe their original checkpoints and do not override V2.
 
 ## Scope
 - Product/method/feature: `skillpassport` / `careerTalentStrategist` / `chat` (streaming SSE).

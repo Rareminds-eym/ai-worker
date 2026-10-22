@@ -28,10 +28,16 @@ function toStatus(
   executionId: string,
   rec: { state: string; result: string | null; updatedAt: number | null },
 ): ExecutionStatus {
+  let result = rec.result;
+  try {
+    // Artifact output requires the fresh resource gate in orchestrator replay.
+    // Generic status/cancel authority alone must not disclose the receipt.
+    if (result && JSON.parse(result)?.kind === 'video-replay-v1') result = null;
+  } catch { /* Preserve existing opaque receipts for other actions. */ }
   const parsed = ExecutionStatusSchema.safeParse({
     executionId,
     state: rec.state,
-    result: rec.result,
+    result,
     updatedAt: rec.updatedAt,
   });
   if (!parsed.success) {

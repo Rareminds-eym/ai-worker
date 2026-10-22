@@ -1,0 +1,322 @@
+[
+  {
+    "id": "dashboard",
+    "label": "Learner dashboard",
+    "url": "/learner/dashboard",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "profile",
+    "label": "Learner profile",
+    "url": "/learner/profile",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "my-skills",
+    "label": "My Skills",
+    "url": "/learner/my-skills",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "learning",
+    "label": "My Learning",
+    "url": "/learner/my-learning",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "training",
+    "label": "My Training",
+    "url": "/learner/my-training",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "courses",
+    "label": "Browse courses",
+    "url": "/learner/courses",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "opportunities",
+    "label": "Career opportunities",
+    "url": "/learner/opportunities",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "saved-jobs",
+    "label": "Saved jobs",
+    "url": "/learner/saved-jobs",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "applications",
+    "label": "Job applications",
+    "url": "/learner/applications",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "applied-jobs",
+    "label": "Applied jobs",
+    "url": "/learner/applied-jobs",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "browse-jobs",
+    "label": "Browse jobs",
+    "url": "/learner/browse-jobs",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "messages",
+    "label": "Messages inbox",
+    "url": "/learner/messages",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "career",
+    "label": "Career AI",
+    "url": "/learner/career-ai",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "settings",
+    "label": "Account settings",
+    "url": "/learner/settings",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "subscription-manage",
+    "label": "Manage subscription",
+    "url": "/learner/subscription/manage",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "subscription-addons",
+    "label": "Subscription add-ons",
+    "url": "/learner/subscription/add-ons",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "analytics",
+    "label": "Job application analytics",
+    "url": "/learner/analytics",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "class",
+    "label": "My Class",
+    "url": "/learner/my-class",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "assignments",
+    "label": "Assignments",
+    "url": "/learner/assignments",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "clubs",
+    "label": "Student clubs",
+    "url": "/learner/clubs",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "timeline",
+    "label": "Profile milestone timeline",
+    "url": "/learner/timeline",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "achievements",
+    "label": "Achievements and badges",
+    "url": "/learner/achievements",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "assessment-report",
+    "label": "Assessment test (legacy report link)",
+    "url": "/learner/assessment-report",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "assessment-test",
+    "label": "Assessment test",
+    "url": "/learner/assessment/test",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "assessment-result",
+    "label": "Assessment result",
+    "url": "/learner/assessment/result",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "assessment-platform",
+    "label": "Assessment platform",
+    "url": "/learner/assessment/platform",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "assessment-dynamic",
+    "label": "Dynamic assessment",
+    "url": "/learner/assessment/dynamic",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "adaptive-aptitude-test",
+    "label": "Adaptive aptitude test",
+    "url": "/learner/adaptive-aptitude-test",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "assessment-start",
+    "label": "Start assessment",
+    "url": "/learner/assessment/start",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "assessment-results",
+    "label": "Assessment results summary",
+    "url": "/learner/assessment/results",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "digital-portfolio",
+    "label": "Digital portfolio",
+    "url": "/learner/digital-portfolio",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "portfolio-page",
+    "label": "Portfolio view",
+    "url": "/learner/digital-portfolio/portfolio",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "digital-passport",
+    "label": "Digital passport",
+    "url": "/learner/digital-portfolio/passport",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "video-portfolio",
+    "label": "Video portfolio",
+    "url": "/learner/digital-portfolio/video",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "video-portfolio-manage",
+    "label": "Manage video portfolio",
+    "url": "/learner/digital-portfolio/video/manage",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "portfolio-theme-settings",
+    "label": "Portfolio theme settings",
+    "url": "/learner/digital-portfolio/settings/theme",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "portfolio-layout-settings",
+    "label": "Portfolio layout settings",
+    "url": "/learner/digital-portfolio/settings/layout",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "portfolio-export-settings",
+    "label": "Portfolio export settings",
+    "url": "/learner/digital-portfolio/settings/export",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "portfolio-sharing-settings",
+    "label": "Portfolio sharing settings",
+    "url": "/learner/digital-portfolio/settings/sharing",
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "portfolio-profile-settings",
+    "label": "Portfolio profile settings",
+    "url": "/learner/digital-portfolio/settings/profile",
+    "audiences": [
+      "learner"
+    ]
+  }
+]

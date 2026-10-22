@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { CancelExecutionInputSchema, ExecutionEnvelopeSchema } from "@rareminds-eym/ai-protocol";
 import type {
   AiResult,
+  AiServiceContract,
   ExecutionStatus,
   KeywordsOutput,
   SummarizeVideoOutput,
@@ -10,6 +11,8 @@ import type {
 import { dispatchEducator } from "./gateway/dispatchEducator.js";
 import type { DuplicatePointer } from "./gateway/dispatchEducator.js";
 import { dispatchOrchestrator } from "./gateway/dispatchOrchestrator.js";
+import type { OrchestratorDispatchDeps } from "./gateway/dispatchOrchestrator.js";
+import { parsePilotFlag } from "./config/pilot.js";
 import type { EmbeddingBinding } from "./services/embeddingClient.js";
 import type { Env } from "./env.js";
 import { dispatchCareerChat } from "./gateway/dispatch.js";
@@ -22,7 +25,9 @@ import { cancelExecution, getStatus } from "./gateway/status.js";
 import { WorkerError } from "./gateway/errors.js";
 import { careerRpc } from "./gateway/careerRpc.js";
 
-function depsFromEnv(env: Env): DispatchDeps {
+type ServiceDeps = DispatchDeps & OrchestratorDispatchDeps;
+
+function depsFromEnv(env: Env): ServiceDeps {
   const assertSecret = env.AI_ASSERT_SECRET ?? "";
   if (!assertSecret) throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
   if (!env.AI) throw new WorkerError("INTERNAL_ERROR", "Service misconfigured");
@@ -51,6 +56,19 @@ function depsFromEnv(env: Env): DispatchDeps {
     // Raw binding for rebuilding a credit-tracked transport post-admission.
     aiBinding: env.AI,
     gatewayId: env.AI_GATEWAY_ID,
+    // Default-off: absent config parses to mode "off", so wiring the flag
+    // here changes no behaviour until a deployment opts in.
+    pilot: parsePilotFlag(
+      env.ORCHESTRATOR_PILOT,
+      Number.parseInt(env.ORCHESTRATOR_PILOT_PERCENT ?? "", 10) || 0,
+    ),
+    // The evidence destination and secret are configuration, never request
+    // input. Supplying them here is what turns the pilot gate on; the gate
+    // still fails closed when the flag is off.
+    evidenceEnv: {
+      SKILLPASSPORT_URL: env.SKILLPASSPORT_URL,
+      EVIDENCE_SHARED_SECRET: env.EVIDENCE_SHARED_SECRET,
+    },
   };
 }
 
@@ -102,7 +120,8 @@ async function controlContext(
  * (request deps, status deps, control context) are module-local functions
  * above — never class members that would stay callable at runtime.
  */
-export class AiService extends WorkerEntrypoint<Env> {
+export class AiService extends WorkerEntrypoint<Env>
+  implements Pick<AiServiceContract, 'orchestrator' | 'getExecutionStatus' | 'cancelExecution'> {
   careerTalentStrategist(request: unknown): Promise<Response | AiResult<KeywordsOutput>> {
     return careerRpc(async () => dispatchCareerChat(depsFromEnv(this.env), request));
   }
@@ -131,14 +150,16 @@ export class AiService extends WorkerEntrypoint<Env> {
    * versioned door contract. Dormant until its manifest enables it.
    */
   orchestrator(request: unknown): Promise<Response> {
-    const deps = depsFromEnv(this.env);
-    return dispatchOrchestrator(
+    return careerRpc(async () => {
+      const deps = depsFromEnv(this.env);
+      return dispatchOrchestrator(
       {
         ...deps,
         embedding: this.env.EMBEDDING_SERVICE as EmbeddingBinding | undefined,
       },
       request,
-    );
+      );
+    });
   }
 
   async getExecutionStatus(request: unknown): Promise<AiResult<ExecutionStatus>> {

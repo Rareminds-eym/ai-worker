@@ -192,6 +192,7 @@ async function dispatchTutorChat(
     history: Array<{ role: "user" | "assistant"; content: string }>;
     course: import("@rareminds-eym/ai-protocol").TutorCourseContext;
     userRole: string;
+    prompt?: import('@rareminds-eym/ai-protocol').PlatformPrompt;
   },
 ): Promise<Response> {
   const policy = policyFor("seniorEducator.tutor-chat");
@@ -234,6 +235,7 @@ async function dispatchTutorChat(
     history: input.history,
     course: input.course,
     userRole: input.userRole,
+    ...(input.prompt ? { prompt: input.prompt } : {}),
     requestId: admission.requestId,
     executionId: admission.executionId,
   });
@@ -272,6 +274,7 @@ async function dispatchEducatorMaterial(
     messageCount: number;
     worksheetConfig?: import("@rareminds-eym/ai-protocol").WorksheetConfig;
     lessonPlanConfig?: import("@rareminds-eym/ai-protocol").LessonPlanConfig;
+    prompts?: import('@rareminds-eym/ai-protocol').EducatorMaterialInput['prompts'];
   },
 ): Promise<Response> {
   const policy = policyFor("seniorEducator.generate-material");
@@ -317,6 +320,7 @@ async function dispatchEducatorMaterial(
     messageCount: input.messageCount,
     worksheetConfig: input.worksheetConfig,
     lessonPlanConfig: input.lessonPlanConfig,
+    prompts: input.prompts,
     requestId: admission.requestId,
     executionId: admission.executionId,
   });
@@ -384,6 +388,7 @@ export async function dispatchEducator(
       history?: Array<{ role: "user" | "assistant"; content: string }>;
       course: import("@rareminds-eym/ai-protocol").TutorCourseContext;
       userRole?: string;
+      prompt?: import('@rareminds-eym/ai-protocol').PlatformPrompt;
     };
     return dispatchTutorChat(deps, admission, traceId, meter, modelMeter, {
       conversationId: chatInput.conversationId,
@@ -391,6 +396,7 @@ export async function dispatchEducator(
       history: Array.isArray(chatInput.history) ? chatInput.history : [],
       course: chatInput.course,
       userRole: typeof chatInput.userRole === "string" ? chatInput.userRole : "learner",
+      ...(chatInput.prompt ? { prompt: chatInput.prompt } : {}),
     });
   }
   if (request.feature === "generate-material") {
@@ -403,6 +409,7 @@ export async function dispatchEducator(
       messageCount?: number;
       worksheetConfig?: import("@rareminds-eym/ai-protocol").WorksheetConfig;
       lessonPlanConfig?: import("@rareminds-eym/ai-protocol").LessonPlanConfig;
+      prompts?: import('@rareminds-eym/ai-protocol').EducatorMaterialInput['prompts'];
     };
     return dispatchEducatorMaterial(deps, admission, traceId, meter, modelMeter, {
       conversationId: materialInput.conversationId,
@@ -413,6 +420,7 @@ export async function dispatchEducator(
       messageCount: typeof materialInput.messageCount === "number" ? materialInput.messageCount : 0,
       worksheetConfig: materialInput.worksheetConfig,
       lessonPlanConfig: materialInput.lessonPlanConfig,
+      prompts: materialInput.prompts,
     });
   }
   throw new WorkerError("INVALID_INPUT", "Educator feature required");

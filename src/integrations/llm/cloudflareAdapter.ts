@@ -201,6 +201,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
     let attemptNumber = 0;
     return withRetry(
       async () => {
+        policy.executionGuard?.beforeAttempt();
         if (++attemptNumber > 1 && config.credit) {
           if (!config.credit.recorder.authorizeRetry) {
             throw new WorkerError("AI_CREDITS_PENDING", "Credit retry authorization is unavailable");
@@ -214,9 +215,10 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         }
         const start = Date.now();
         try {
+          const timeoutMs = Math.min(policy.timeoutMs, policy.executionGuard?.remainingMs() ?? policy.timeoutMs);
           const raw = await withDeadline(
             config.ai.run(model, inputs, gatewayOptions(invocationId)),
-            policy.timeoutMs,
+            timeoutMs,
           );
           return { raw, invocationId, logCandidate: readLogCandidate(), latencyMs: Date.now() - start };
         } catch (err) {
@@ -374,7 +376,8 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         new WorkerError(emittedText ? "PARTIAL_MODEL_OUTPUT" : "INVALID_MODEL_OUTPUT", message);
       try {
         for (;;) {
-          const read = await withDeadline(reader.read(), policy.timeoutMs);
+          const readTimeoutMs = Math.min(policy.timeoutMs, policy.executionGuard?.remainingMs() ?? policy.timeoutMs);
+          const read = await withDeadline(reader.read(), readTimeoutMs);
           if (read.done) break;
           for (const chunk of decoder.feed(textDecoder.decode(read.value, { stream: true }))) {
             if (chunk.text) {

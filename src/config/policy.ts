@@ -1,3 +1,5 @@
+import { CAREER_MODEL, KEYWORD_MODEL, SUGGEST_MODEL, TUTOR_MODEL, VIDEO_MODEL, MATERIAL_MODEL, ORCHESTRATOR_MODEL, FALLBACK_MODEL } from "./models.js";
+
 /**
  * Per-action policy. Values are explicit pre-cutover decisions, not guesses:
  * missing policy disables the action. Units: tokens 1:1 in/out for ceilings;
@@ -29,7 +31,7 @@ export const POLICY: Record<string, ActionPolicy> = {
   // tokens 0.7 within the 4000-token execution ceiling (spend control).
   "careerTalentStrategist.chat": {
     budgetCapTokens: 4000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
+    models: [CAREER_MODEL, FALLBACK_MODEL],
     maxOutputTokens: 500,
     temperature: 0.7,
     timeoutMs: 60000,
@@ -42,7 +44,7 @@ export const POLICY: Record<string, ActionPolicy> = {
   // Dormant until contracted: manifest keeps it disabled.
   "careerTalentStrategist.keywords": {
     budgetCapTokens: 2000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
+    models: [KEYWORD_MODEL, FALLBACK_MODEL],
     maxOutputTokens: 500,
     temperature: 0.3,
     timeoutMs: 60000,
@@ -55,7 +57,7 @@ export const POLICY: Record<string, ActionPolicy> = {
   // static getDefaultQuestions fallback stay in Pages. Dormant until contracted.
   "seniorEducator.suggest": {
     budgetCapTokens: 3000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
+    models: [SUGGEST_MODEL, FALLBACK_MODEL],
     maxOutputTokens: 500,
     temperature: 0.7,
     timeoutMs: 60000,
@@ -70,7 +72,7 @@ export const POLICY: Record<string, ActionPolicy> = {
   // generation limits and the legacy SSE adapter stay in Pages. Dormant.
   "seniorEducator.tutor-chat": {
     budgetCapTokens: 4000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
+    models: [TUTOR_MODEL, FALLBACK_MODEL],
     maxOutputTokens: 500,
     temperature: 0.7,
     timeoutMs: 60000,
@@ -85,7 +87,7 @@ export const POLICY: Record<string, ActionPolicy> = {
   // and waitUntil orchestration stay in Pages.
   "seniorEducator.summarize-video": {
     budgetCapTokens: 16000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
+    models: [VIDEO_MODEL, FALLBACK_MODEL],
     maxOutputTokens: 4000,
     temperature: 0.3,
     timeoutMs: 300000,
@@ -102,7 +104,7 @@ export const POLICY: Record<string, ActionPolicy> = {
   // in Pages. Dormant until contracted.
   "seniorEducator.generate-material": {
     budgetCapTokens: 6000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
+    models: [MATERIAL_MODEL, FALLBACK_MODEL],
     maxOutputTokens: 2000,
     temperature: 0.7,
     timeoutMs: 300000,
@@ -119,7 +121,7 @@ export const POLICY: Record<string, ActionPolicy> = {
   // config/features.ts. Dormant until the full §3.1 gate evidence exists.
   "orchestrator.assist": {
     budgetCapTokens: 48000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
+    models: [ORCHESTRATOR_MODEL, FALLBACK_MODEL],
     maxOutputTokens: 1000,
     temperature: 0.3,
     timeoutMs: 60000,

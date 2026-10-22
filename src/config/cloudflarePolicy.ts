@@ -1,3 +1,4 @@
+import { CAREER_MODEL, FALLBACK_MODEL } from "./models.js";
 import type { ActionPolicy } from "./policy.js";
 
 /**
@@ -14,8 +15,8 @@ import type { ActionPolicy } from "./policy.js";
  * ceilings, not context windows: system prompt + history + evidence + output
  * allowance + reasoning reserve must fit the selected model.
  */
-export const CLOUDFLARE_PRIMARY_MODEL = "@cf/zai-org/glm-4.7-flash";
-export const CLOUDFLARE_FALLBACK_MODEL = "@cf/nvidia/nemotron-3-120b-a12b";
+export const CLOUDFLARE_PRIMARY_MODEL = CAREER_MODEL;
+export const CLOUDFLARE_FALLBACK_MODEL = FALLBACK_MODEL;
 
 export const GLM_CONTEXT_TOKENS = 131072;
 export const NEMOTRON_CONTEXT_TOKENS = 256000;

@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { WorkerError } from "../src/gateway/errors.js";
 import { getFeaturePolicy } from "../src/agents/growth-support-advisor/manifest.js";
 import { runGrowthFeature } from "../src/agents/growth-support-advisor/index.js";
-import { GUARDS } from "../src/agents/growth-support-advisor/prompts/skillpassport/v1.js";
+import { GUARDS } from "../src/agents/growth-support-advisor/prompts/v1.js";
 import {
   buildMentorPrompt,
   buildMotivatePrompt,
   buildAdvocatePrompt,
   buildSolvePrompt,
   buildLifeSkillsPrompt,
-} from "../src/agents/growth-support-advisor/prompts/skillpassport/v1.js";
+} from "../src/agents/growth-support-advisor/prompts/v1.js";
 
 describe("growth-support-advisor manifest", () => {
   it("denies all five features while dormant and rejects unknown ones", () => {

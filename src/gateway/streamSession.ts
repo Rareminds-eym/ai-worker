@@ -36,7 +36,7 @@ export function toSseResponse(
           await settle({ outcome: "completed", usage: null });
           return true;
         }
-        if (event.type === "failed") {
+        if (event.type === "failed" || event.type === "partial") {
           await settle({ outcome: "failed", usage: null });
           return true;
         }
@@ -49,6 +49,7 @@ export function toSseResponse(
             return;
           }
         }
+        await encode({ type: 'failed', error: { code: 'INTERNAL_ERROR', message: 'Stream ended without a terminal event', requestId: '', retryable: false } });
         controller.close();
       } catch {
         try {

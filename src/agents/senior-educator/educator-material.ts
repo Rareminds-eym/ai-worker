@@ -1,5 +1,6 @@
 import type {
   ChatEvent,
+  ContextBundle,
   EducatorMaterialInput,
   LessonPlanConfig,
   TutorChatHistoryItem,
@@ -12,9 +13,9 @@ import { WorkerError } from "../../gateway/errors.js";
 import {
   getTutorConversationPhase,
   getTutorPhaseParameters,
-} from "./prompts/skillpassport/tutor-chat-v1.js";
-import { buildWorksheetPrompt } from "./prompts/skillpassport/worksheet-prompts-v1.js";
-import { buildLessonPlanPrompt } from "./prompts/skillpassport/lesson-plan-prompts-v1.js";
+} from "./tutor-policy.js";
+import { renderEvidenceBlock } from '../../context/render.js';
+import { platformMessages, renderPlatformTemplate } from '../../prompts/platform.js';
 
 export interface EducatorMaterialTurnInput {
   conversationId: string;
@@ -27,6 +28,8 @@ export interface EducatorMaterialTurnInput {
   lessonPlanConfig?: LessonPlanConfig;
   requestId: string;
   executionId: string;
+  evidence?: ContextBundle;
+  prompts?: EducatorMaterialInput['prompts'];
 }
 
 /**
@@ -40,8 +43,8 @@ export function buildEducatorSystemPrompt(
   worksheetConfig?: WorksheetConfig,
   lessonPlanConfig?: LessonPlanConfig,
 ): string {
-  if (lessonPlanConfig) return buildLessonPlanPrompt(lessonPlanConfig, course);
-  if (worksheetConfig) return buildWorksheetPrompt(worksheetConfig, course);
+  if (lessonPlanConfig) return `Create a lesson plan using the supplied course facts and configuration.\n${JSON.stringify({ course, lessonPlanConfig })}`;
+  if (worksheetConfig) return `Create a quiz or worksheet using the supplied course facts and configuration.\n${JSON.stringify({ course, worksheetConfig })}`;
   throw new WorkerError("INVALID_INPUT", "Educator generation requires a worksheet or lesson-plan config");
 }
 
@@ -70,10 +73,10 @@ async function* streamMessages(
     yield {
       type: "failed",
       error: {
-        code: "DOWNSTREAM_TIMEOUT",
+        code: err instanceof WorkerError ? err.code : 'DOWNSTREAM_TIMEOUT',
         message: err instanceof Error ? err.message.slice(0, 500) : "Generation failed",
         requestId: input.requestId,
-        retryable: true,
+        retryable: !(err instanceof WorkerError) || err.code === 'DOWNSTREAM_TIMEOUT' || err.code === 'DEPENDENCY_UNAVAILABLE',
       },
     };
   }
@@ -98,17 +101,27 @@ export async function* runEducatorMaterialTurn(
   if (!input.userRole.toLowerCase().includes("educator")) {
     throw new WorkerError("INVALID_INPUT", "Material generation is only available for educator roles");
   }
+  if (input.evidence) {
+    const base = transport;
+    const evidence = { role: 'user' as const, content: renderEvidenceBlock(input.evidence) };
+    const grounded = (messages: ChatMessage[]) => [...messages.slice(0, -1), evidence, ...messages.slice(-1)];
+    transport = {
+      complete: (model, messages, options) => base.complete(model, grounded(messages), options),
+      stream: (model, messages, options) => base.stream(model, grounded(messages), options),
+    };
+  }
   const phase = getTutorConversationPhase(input.messageCount);
   const phaseParams = getTutorPhaseParameters(phase);
   if (isTwoPassLessonPlan(input.lessonPlanConfig)) {
-    const config = input.lessonPlanConfig as LessonPlanConfig;
-    const outlinePolicy: ModelPolicy = { ...policy, maxTokens: 800, temperature: 0.7 };
+    const outlinePolicy: ModelPolicy = { ...policy, maxTokens: Math.min(policy.maxTokens, 800), temperature: 0.7 };
+    if (input.prompts && (!input.prompts.outline || !input.prompts.final)) throw new WorkerError('INVALID_INPUT', 'Two-pass material prompts are incomplete');
+    if (input.prompts?.final) renderPlatformTemplate(input.prompts.final, 'seniorEducator.generate-material.final', { outline: '' });
     let outline: string;
     try {
       const outcome = await chatWithFallback(
         transport,
         outlinePolicy,
-        [{ role: "user", content: buildLessonPlanPrompt(config, input.course, true) }],
+        input.prompts?.outline ? platformMessages(input.prompts.outline, 'seniorEducator.generate-material.outline') : [{ role: 'user', content: `Create a STRUCTURED OUTLINE from these course facts: ${JSON.stringify(input.course)}` }],
         meter,
       );
       outline = outcome.text;
@@ -117,29 +130,32 @@ export async function* runEducatorMaterialTurn(
       yield {
         type: "failed",
         error: {
-          code: "DOWNSTREAM_TIMEOUT",
+          code: err instanceof WorkerError ? err.code : 'DOWNSTREAM_TIMEOUT',
           message: err instanceof Error ? err.message.slice(0, 500) : "Outline generation failed",
           requestId: input.requestId,
-          retryable: true,
+          retryable: !(err instanceof WorkerError) || err.code === 'DOWNSTREAM_TIMEOUT' || err.code === 'DEPENDENCY_UNAVAILABLE',
         },
       };
       return;
     }
-    const finalPolicy: ModelPolicy = { ...policy, maxTokens: 2000, temperature: 0.7 };
+    const finalPolicy: ModelPolicy = { ...policy, maxTokens: Math.min(policy.maxTokens, 2000), temperature: 0.7 };
     yield* streamMessages(
       transport,
       finalPolicy,
       meter,
-      [{ role: "user", content: buildLessonPlanPrompt(config, input.course, true, outline) }],
+      input.prompts?.final ? renderPlatformTemplate(input.prompts.final, 'seniorEducator.generate-material.final', { outline }) : [{ role: 'user', content: `Create the final lesson plan grounded in this outline:\n${outline}\nCourse facts: ${JSON.stringify(input.course)}` }],
       input,
     );
     return;
   }
-  const singlePolicy: ModelPolicy = { ...policy, maxTokens: 2000, temperature: phaseParams.temperature };
+  const singlePolicy: ModelPolicy = { ...policy, maxTokens: Math.min(policy.maxTokens, 2000), temperature: phaseParams.temperature };
+  if (input.prompts && !input.prompts.single) throw new WorkerError('INVALID_INPUT', 'Single-pass material prompt is missing');
+  const supplied = input.prompts?.single ? platformMessages(input.prompts.single, 'seniorEducator.generate-material') : null;
+  if (input.prompts?.single && input.prompts.single.user !== input.message) throw new WorkerError('INVALID_INPUT', 'Material prompt message does not match');
   const messages: ChatMessage[] = [
     {
       role: "system",
-      content: buildEducatorSystemPrompt(input.course, input.worksheetConfig, input.lessonPlanConfig),
+      content: supplied?.find(item => item.role === 'system')?.content ?? buildEducatorSystemPrompt(input.course, input.worksheetConfig, input.lessonPlanConfig),
     },
     ...input.history.slice(-6).map((m) => ({ role: m.role, content: m.content }) as ChatMessage),
     { role: "user", content: input.message } as ChatMessage,
@@ -157,5 +173,6 @@ export function toEducatorMaterialInput(input: EducatorMaterialInput): Omit<Educ
     messageCount: input.messageCount,
     worksheetConfig: input.worksheetConfig,
     lessonPlanConfig: input.lessonPlanConfig,
+    prompts: input.prompts,
   };
 }

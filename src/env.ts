@@ -21,4 +21,20 @@ export interface Env {  ENVIRONMENT?: string;
    * wallet. Required for chat; other features never touch it.
    */
   SSO_SERVICE?: SsoCreditBinding;
+  /**
+   * Origin of the SkillPassport product API used for authorized evidence
+   * reads. Configuration only — a request never chooses its destination.
+   */
+  SKILLPASSPORT_URL?: string;
+  /**
+   * Shared HMAC secret for the product evidence API. Server-only.
+   */
+  EVIDENCE_SHARED_SECRET?: string;
+  /**
+   * Orchestrator-only Career path rollout flag: `off` (default), `on`, or
+   * `rollout`. Off keeps every operation on the existing path.
+   */
+  ORCHESTRATOR_PILOT?: string;
+  /** Percentage of operations on the new path when `ORCHESTRATOR_PILOT=rollout`. */
+  ORCHESTRATOR_PILOT_PERCENT?: string;
 }

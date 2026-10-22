@@ -1,9 +1,10 @@
 import { TutorSuggestionsOutputSchema } from "@rareminds-eym/ai-protocol";
-import type { TutorSuggestionsInput, TutorSuggestionsOutput } from "@rareminds-eym/ai-protocol";
+import type { ContextBundle, TutorSuggestionsInput, TutorSuggestionsOutput } from "@rareminds-eym/ai-protocol";
+import { renderEvidenceBlock } from '../../context/render.js';
 import { WorkerError } from "../../gateway/errors.js";
 import type { Meter, ModelPolicy, ModelTransport } from "../../integrations/llm/client.js";
 import { chatWithFallback } from "../../integrations/llm/runner.js";
-import { buildTutorSuggestionsMessages } from "./prompts/skillpassport/tutor-suggestions-v1.js";
+import { buildTutorSuggestionsMessages } from "./prompts/tutor-suggestions-v1.js";
 
 /**
  * Source-mirror question parser (`parseQuestionsFromResponse`): JSON-array
@@ -42,8 +43,11 @@ export async function runTutorSuggestions(
   policy: ModelPolicy,
   meter: Meter,
   input: TutorSuggestionsInput,
+  evidence?: ContextBundle,
 ): Promise<TutorSuggestionsOutput> {
-  const outcome = await chatWithFallback(transport, policy, buildTutorSuggestionsMessages(input), meter);
+  const messages = buildTutorSuggestionsMessages(input);
+  if (evidence) messages.push({ role: 'user', content: renderEvidenceBlock(evidence) });
+  const outcome = await chatWithFallback(transport, policy, messages, meter);
   const questions = parseSuggestedQuestions(outcome.text).slice(0, 5);
   const checked = TutorSuggestionsOutputSchema.safeParse({ questions });
   if (!checked.success) {

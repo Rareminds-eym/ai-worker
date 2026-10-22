@@ -5,31 +5,45 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-worker
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: ai-worker
+      - uses: actions/checkout@v4
+        with:
+          repository: Rareminds-eym/skill-echosystem-packages
+          path: skill-echosystem-packages
+          token: ${{ secrets.WORKSPACE_READ_TOKEN || github.token }}
+      # This exact revision is recorded in the reviewed knowledge source.
+      # Updating the product checkout requires re-reviewing and rebuilding its pack.
+      - uses: actions/checkout@v4
+        with:
+          repository: Rareminds-eym/skillpassport
+          ref: df91248bb96274e1d2c50f321e677420ad34c596
+          path: skillpassport
+          token: ${{ secrets.WORKSPACE_READ_TOKEN || github.token }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: package-lock.json
-      # The worker consumes the sibling protocol package via a file: dep.
-      # This independent checkout has no sibling, so CI checks the protocol
-      # repo out beside it (mirrors the rm2/ workspace layout) and builds it
-      # first — `npm ci` below fails loudly if the dep cannot resolve.
-      - uses: actions/checkout@v4
-        with:
-          repository: Rareminds-eym/skill-echosystem-packages
-          path: ../skill-echosystem-packages
-      - working-directory: ../skill-echosystem-packages/ai-protocol
+          cache-dependency-path: ai-worker/package-lock.json
+      - working-directory: skill-echosystem-packages/ai-protocol
         run: npm ci --no-audit --no-fund
-      - working-directory: ../skill-echosystem-packages/ai-protocol
+      - working-directory: skill-echosystem-packages/ai-protocol
         run: npm run build
-      - working-directory: ../skill-echosystem-packages/ai-protocol
+      - working-directory: skill-echosystem-packages/ai-protocol
         run: npm run test:run
       - run: npm ci --no-audit --no-fund
+      - run: npm run knowledge:check
       - run: npm run type-check
       - run: npm run test:run
       - run: npm run test:runtime

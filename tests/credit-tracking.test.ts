@@ -241,6 +241,10 @@ describe("credit-tracked chat dispatch", () => {
     });
     const aiBinding = {
       aiGatewayLogId: "log-d",
+      gateway: () => ({ getLog: async () => {
+        const last = seen.at(-1)!;
+        return { id: 'log-d', model: last.model, cost: 0.001, metadata: (last.options as { gateway: { metadata: Record<string, string> } }).gateway.metadata };
+      } }),
       async run(model: string, inputs: Record<string, unknown>, options?: unknown) {
         seen.push({ model, options });
         if ((inputs as Record<string, unknown>)["stream"] === false) return { response: plan };

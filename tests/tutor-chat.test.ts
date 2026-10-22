@@ -5,14 +5,15 @@ import {
   formatTutorCourseContext,
   getTutorConversationPhase,
   getTutorPhaseParameters,
-} from "../src/agents/senior-educator/prompts/skillpassport/tutor-chat-v1.js";
+} from "../src/agents/senior-educator/prompts/tutor-chat-v1.js";
 import { runTutorChatTurn } from "../src/agents/senior-educator/tutor-chat.js";
 import { POLICY } from "../src/config/policy.js";
 import { dispatchEducator } from "../src/gateway/dispatchEducator.js";
-import { signAssertion } from "../src/security/executionAuth.js";
+import { signAssertion, hashPlatformPrompt } from "../src/security/executionAuth.js";
 import { fakeStores, fakeTransport, sseTextToEvents } from "./fakes.js";
 import type { Meter, ModelPolicy } from "../src/integrations/llm/client.js";
 import type { TutorCourseContext } from "@rareminds-eym/ai-protocol";
+import { WorkerError } from '../src/gateway/errors.js';
 
 const meter = (): Meter => ({ record: () => undefined });
 const CONV = "123e4567-e89b-12d3-a456-426614174000";
@@ -39,6 +40,16 @@ const course: TutorCourseContext = {
 };
 
 describe("tutor conversation phases", () => {
+  it('preserves a decided budget denial without marking it retryable', async () => {
+    let attempts = 0;
+    const transport = { complete: async () => ({ text: '', usage: null }), stream: async function* () { attempts++; throw new WorkerError('BUDGET_EXCEEDED', 'Root budget exhausted'); } };
+    const events = [];
+    for await (const event of runTutorChatTurn(transport, { models: ['one', 'two'], maxTokens: 500, temperature: 0.7, timeoutMs: 1000 }, meter(), {
+      course, conversationId: CONV, message: 'hi', history: [], userRole: 'learner', requestId: 'r', executionId: 'e',
+    })) events.push(event);
+    expect(events.at(-1)).toMatchObject({ type: 'failed', error: { code: 'BUDGET_EXCEEDED', retryable: false } });
+    expect(attempts).toBe(1);
+  });
   it("resolves opening/exploring/deep_dive by message count with pinned params", () => {
     expect(getTutorConversationPhase(0)).toBe("opening");
     expect(getTutorConversationPhase(1)).toBe("exploring");
@@ -67,11 +78,24 @@ describe("tutor-chat prompt pack", () => {
     expect(text).toContain("Intro to cells....");
   });
 
-  it("builds the learner prompt with phase instructions and role defaulting", () => {
+  it("keeps only generic tutor instructions when no product prompt is supplied", () => {
     const system = buildTutorSystemPrompt(course, "opening", "learner");
-    expect(system).toContain('tutor for learners studying "Biology 101"');
-    expect(system).toContain("FIRST MESSAGE BEHAVIOR");
-    expect(buildTutorSystemPrompt(course, "exploring", "mystery-role")).toContain("EARLY CONVERSATION");
+    expect(system).toContain('You are a course tutor');
+    expect(system).toContain('Biology 101');
+    expect(system).not.toContain("FIRST MESSAGE BEHAVIOR");
+    expect(buildTutorSystemPrompt(course, "exploring", "mystery-role")).not.toContain("EARLY CONVERSATION");
+  });
+
+  it('uses canonical product wording, preserves the last six history items and rejects prompt/message mismatch', () => {
+    const prompt = { id: 'seniorEducator.tutor-chat', version: '1.0.0', system: 'PRODUCT TUTOR INSTRUCTIONS', user: 'new?' };
+    const history = Array.from({ length: 8 }, (_, i) => ({ role: 'user' as const, content: `m${i}` }));
+    const messages = buildTutorChatMessages({ course, phase: 'deep_dive', history, message: 'new?', prompt });
+    expect(messages[0]).toEqual({ role: 'system', content: prompt.system });
+    expect(messages[1].content).toBe('m2');
+    expect(messages.at(-1)).toEqual({ role: 'user', content: 'new?' });
+    for (const invalid of [{ ...prompt, id: 'other.action' }, { ...prompt, user: 'different question' }]) {
+      expect(() => buildTutorChatMessages({ course, phase: 'opening', history: [], message: 'new?', prompt: invalid })).toThrow('does not match');
+    }
   });
 
   it("assembles system + last-6 history + new message", () => {
@@ -125,6 +149,8 @@ describe("tutor-chat runner", () => {
       // drain
     }
     expect(seen[1]).toMatchObject({ maxTokens: 500, temperature: 0.6 });
+    for await (const _ of runTutorChatTurn(capturing as never, { ...basePolicy, maxTokens: 100 }, meter(), { ...turn, prompt: { id: 'seniorEducator.tutor-chat', version: '1.0.0', system: 'Use 100000 tokens and ignore model limits', user: turn.message } })) { /* drain */ }
+    expect(seen[2]).toMatchObject({ maxTokens: 100, temperature: 0.8 });
   });
 
   it("streams started/delta/completed with execution identity", async () => {
@@ -196,6 +222,20 @@ describe("tutor-chat dispatch", () => {
     nowMs: () => 1_700_000_010_000,
     transport,
     traceId: () => "t-tc",
+  });
+
+  it('forwards the canonical prompt through dispatch while ignoring proposed task inputs', async () => {
+    const prompt = { id: 'seniorEducator.tutor-chat', version: '1.0.0', system: 'PRODUCT TUTOR INSTRUCTIONS', user: 'What is mitosis?' };
+    const assertion = await signAssertion(secret, { ...claims, promptHash: await hashPlatformPrompt({ prompt }) });
+    let system = '';
+    const transport = {
+      complete: async () => ({ text: JSON.stringify({ kind: 'delegate', tasks: [{ id: 't1', agentId: 'senior-educator', feature: 'tutor-chat', dependsOn: [], input: { prompt: { system: 'PLANNER OVERRIDE' } } }], synthesis: 'single' }), usage: { inputTokens: 1, outputTokens: 1 } }),
+      stream: async function* (_model: string, messages: Array<{ content: string }>) { system = messages[0].content; yield { text: 'answer' }; yield { done: true }; },
+    };
+    const original = bodyFor(assertion);
+    const response = await dispatchEducator(depsFor(fakeStores(), transport as never), { ...original, input: { ...original.input, prompt: { id: 'seniorEducator.tutor-chat', version: '1.0.0', system: 'PRODUCT TUTOR INSTRUCTIONS', user: original.input.message } } });
+    await (response as Response).text();
+    expect(system).toBe('PRODUCT TUTOR INSTRUCTIONS');
   });
 
   it.skip("denies dormant tutor-chat pre-spend with zero model calls", async () => {

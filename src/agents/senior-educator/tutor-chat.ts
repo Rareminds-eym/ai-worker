@@ -1,4 +1,5 @@
-import type { ChatEvent, TutorChatHistoryItem, TutorCourseContext } from "@rareminds-eym/ai-protocol";
+import type { ContextBundle, ChatEvent, TutorChatHistoryItem, TutorCourseContext, PlatformPrompt } from "@rareminds-eym/ai-protocol";
+import { renderEvidenceBlock } from '../../context/render.js';
 import type { Meter, ModelPolicy, ModelTransport } from "../../integrations/llm/client.js";
 import { streamWithFallback } from "../../integrations/llm/runner.js";
 import { WorkerError } from "../../gateway/errors.js";
@@ -6,7 +7,7 @@ import {
   buildTutorChatMessages,
   getTutorConversationPhase,
   getTutorPhaseParameters,
-} from "./prompts/skillpassport/tutor-chat-v1.js";
+} from "./prompts/tutor-chat-v1.js";
 
 export interface TutorChatTurnInput {
   conversationId: string;
@@ -16,6 +17,8 @@ export interface TutorChatTurnInput {
   userRole: string;
   requestId: string;
   executionId: string;
+  prompt?: PlatformPrompt;
+  evidence?: ContextBundle;
 }
 
 /**
@@ -48,7 +51,9 @@ export async function* runTutorChatTurn(
     userRole: input.userRole,
     history: input.history,
     message: input.message,
+    ...(input.prompt ? { prompt: input.prompt } : {}),
   });
+  if (input.evidence) messages.splice(Math.max(0, messages.length - 1), 0, { role: 'user', content: renderEvidenceBlock(input.evidence) });
   yield { type: "started", requestId: input.requestId, executionId: input.executionId };
   let sequence = 0;
   try {
@@ -63,10 +68,10 @@ export async function* runTutorChatTurn(
     yield {
       type: "failed",
       error: {
-        code: "DOWNSTREAM_TIMEOUT",
+        code: err instanceof WorkerError ? err.code : 'DOWNSTREAM_TIMEOUT',
         message: err instanceof Error ? err.message.slice(0, 500) : "Generation failed",
         requestId: input.requestId,
-        retryable: true,
+        retryable: !(err instanceof WorkerError) || err.code === 'DOWNSTREAM_TIMEOUT' || err.code === 'DEPENDENCY_UNAVAILABLE',
       },
     };
   }

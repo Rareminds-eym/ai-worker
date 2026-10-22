@@ -93,6 +93,7 @@ export async function* streamWithFallback(
     let inputTokens: number | null = null;
     let outputTokens: number | null = null;
     let failed = false;
+    let emittedText = false;
     try {
       for await (const chunk of transport.stream(model, messages, policy)) {
         if (typeof chunk.usage?.inputTokens === "number") {
@@ -101,6 +102,7 @@ export async function* streamWithFallback(
         if (typeof chunk.usage?.outputTokens === "number") {
           outputTokens = (outputTokens ?? 0) + chunk.usage.outputTokens;
         }
+        if (chunk.text) emittedText = true;
         yield { ...chunk, model };
       }
       return;
@@ -108,7 +110,9 @@ export async function* streamWithFallback(
       failed = true;
       failedModel = model;
       last = err;
-      if (!advanceable(err)) throw err;
+      // Once visible output exists, restarting would concatenate two answers.
+      // Preserve the original failure so the caller can terminate the partial turn.
+      if (emittedText || !advanceable(err)) throw err;
     } finally {
       meter.record({
         kind: "model",

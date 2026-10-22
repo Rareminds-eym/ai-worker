@@ -1,0 +1,438 @@
+[
+  {
+    "id": "dashboard",
+    "title": "Learner Dashboard",
+    "aliases": [
+      "dashboard",
+      "home",
+      "overview",
+      "main page"
+    ],
+    "tags": [
+      "dashboard",
+      "home",
+      "overview"
+    ],
+    "guideIds": [
+      "find-dashboard"
+    ],
+    "linkIds": [
+      "dashboard"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "profile",
+    "title": "Learner Profile",
+    "aliases": [
+      "my profile",
+      "account profile",
+      "user profile",
+      "edit profile"
+    ],
+    "tags": [
+      "profile",
+      "account",
+      "bio"
+    ],
+    "guideIds": [
+      "find-profile"
+    ],
+    "linkIds": [
+      "profile"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "skills",
+    "title": "My Technical and Soft Skills",
+    "aliases": [
+      "my skills",
+      "skill passport",
+      "competencies",
+      "abilities",
+      "technical skills",
+      "soft skills"
+    ],
+    "tags": [
+      "skills",
+      "competencies",
+      "abilities"
+    ],
+    "guideIds": [
+      "find-skills"
+    ],
+    "linkIds": [
+      "my-skills"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "learning",
+    "title": "Courses and My Learning",
+    "aliases": [
+      "my learning",
+      "enrolled courses",
+      "my training",
+      "browse courses",
+      "course catalog"
+    ],
+    "tags": [
+      "course",
+      "learning",
+      "training"
+    ],
+    "guideIds": [
+      "find-learning"
+    ],
+    "linkIds": [
+      "learning",
+      "training",
+      "courses"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "class",
+    "title": "My Class and Assignments",
+    "aliases": [
+      "my class",
+      "assignments",
+      "classroom",
+      "homework",
+      "class batches"
+    ],
+    "tags": [
+      "class",
+      "assignment",
+      "batch"
+    ],
+    "guideIds": [
+      "find-class"
+    ],
+    "linkIds": [
+      "class",
+      "assignments"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "career",
+    "title": "Career AI Guidance",
+    "aliases": [
+      "career ai",
+      "career guidance",
+      "career assistant",
+      "career advisor",
+      "counselling"
+    ],
+    "tags": [
+      "career",
+      "guidance",
+      "advisor",
+      "counselling"
+    ],
+    "guideIds": [
+      "find-career"
+    ],
+    "linkIds": [
+      "career"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "jobs",
+    "title": "Opportunities and Jobs",
+    "aliases": [
+      "find jobs",
+      "job search",
+      "internships",
+      "opportunities",
+      "saved jobs",
+      "job applications",
+      "applied jobs"
+    ],
+    "tags": [
+      "jobs",
+      "opportunities",
+      "careers",
+      "internships"
+    ],
+    "guideIds": [
+      "find-jobs"
+    ],
+    "linkIds": [
+      "opportunities",
+      "browse-jobs",
+      "saved-jobs",
+      "applied-jobs",
+      "applications"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "messages",
+    "title": "Messages and Inbox",
+    "aliases": [
+      "messages",
+      "chats",
+      "inbox",
+      "conversations",
+      "direct messages"
+    ],
+    "tags": [
+      "messages",
+      "inbox",
+      "chat"
+    ],
+    "guideIds": [
+      "find-messages"
+    ],
+    "linkIds": [
+      "messages"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "analytics",
+    "title": "Job Application Analytics",
+    "aliases": [
+      "analytics",
+      "application analytics",
+      "application status",
+      "response rate",
+      "stats"
+    ],
+    "tags": [
+      "analytics",
+      "applications",
+      "stats",
+      "metrics"
+    ],
+    "guideIds": [
+      "find-analytics"
+    ],
+    "linkIds": [
+      "analytics"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "clubs",
+    "title": "Student Clubs and Communities",
+    "aliases": [
+      "student clubs",
+      "clubs",
+      "communities",
+      "groups",
+      "interest clubs"
+    ],
+    "tags": [
+      "clubs",
+      "community",
+      "groups"
+    ],
+    "guideIds": [
+      "find-clubs"
+    ],
+    "linkIds": [
+      "clubs"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "timeline",
+    "title": "Profile Milestone Timeline",
+    "aliases": [
+      "timeline",
+      "profile history",
+      "education and experience",
+      "milestones"
+    ],
+    "tags": [
+      "timeline",
+      "history",
+      "milestones"
+    ],
+    "guideIds": [
+      "find-timeline"
+    ],
+    "linkIds": [
+      "timeline"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "achievements",
+    "title": "Achievements and Badges",
+    "aliases": [
+      "achievements",
+      "badges",
+      "rewards",
+      "certificates",
+      "accomplishments"
+    ],
+    "tags": [
+      "achievements",
+      "badges",
+      "rewards",
+      "certificates"
+    ],
+    "guideIds": [
+      "find-achievements"
+    ],
+    "linkIds": [
+      "achievements"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "assessment",
+    "title": "Assessments and Tests",
+    "aliases": [
+      "assessment",
+      "tests",
+      "skill test",
+      "aptitude test",
+      "quiz",
+      "exam",
+      "test results",
+      "assessment report"
+    ],
+    "tags": [
+      "assessment",
+      "test",
+      "exam",
+      "results",
+      "aptitude"
+    ],
+    "guideIds": [
+      "find-assessment"
+    ],
+    "linkIds": [
+      "assessment-start",
+      "assessment-test",
+      "assessment-results",
+      "assessment-result",
+      "assessment-report",
+      "assessment-dynamic",
+      "adaptive-aptitude-test",
+      "assessment-platform"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "settings",
+    "title": "Account Settings",
+    "aliases": [
+      "settings",
+      "preferences",
+      "account configuration",
+      "app settings"
+    ],
+    "tags": [
+      "settings",
+      "preferences",
+      "config"
+    ],
+    "guideIds": [
+      "find-settings"
+    ],
+    "linkIds": [
+      "settings"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "subscription",
+    "title": "Subscription and Add-ons",
+    "aliases": [
+      "subscription",
+      "manage plan",
+      "billing",
+      "add-ons",
+      "membership",
+      "upgrade plan"
+    ],
+    "tags": [
+      "subscription",
+      "billing",
+      "plan",
+      "addons"
+    ],
+    "guideIds": [
+      "find-subscription"
+    ],
+    "linkIds": [
+      "subscription-manage",
+      "subscription-addons"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  },
+  {
+    "id": "digital-portfolio",
+    "title": "Digital Portfolio and Passport",
+    "aliases": [
+      "digital portfolio",
+      "digital passport",
+      "video portfolio",
+      "portfolio builder",
+      "share portfolio",
+      "export portfolio"
+    ],
+    "tags": [
+      "portfolio",
+      "passport",
+      "video",
+      "profile"
+    ],
+    "guideIds": [
+      "find-digital-portfolio"
+    ],
+    "linkIds": [
+      "digital-portfolio",
+      "portfolio-page",
+      "digital-passport",
+      "video-portfolio",
+      "video-portfolio-manage",
+      "portfolio-theme-settings",
+      "portfolio-layout-settings",
+      "portfolio-export-settings",
+      "portfolio-sharing-settings",
+      "portfolio-profile-settings"
+    ],
+    "audiences": [
+      "learner"
+    ]
+  }
+]

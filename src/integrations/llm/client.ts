@@ -15,6 +15,8 @@ export interface ModelPolicy {
    * content null. Enable per-action only with evaluation evidence.
    */
   thinking?: boolean;
+  /** Internal root allowance; never populated from product request JSON. */
+  executionGuard?: { beforeAttempt(): void; remainingMs(): number };
 }
 
 export interface ModelUsage {

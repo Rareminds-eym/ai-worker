@@ -3,3 +3,5 @@
 AI_ASSERT_SECRET=dev-only-placeholder-min-32-chars-long-assert
 # AI Gateway ID for Workers AI observability (text generation).
 AI_GATEWAY_ID=dev-gateway-id
+# Product evidence API shared HMAC secret (must match the SkillPassport side).
+EVIDENCE_SHARED_SECRET=dev-only-placeholder-min-32-chars-evidence

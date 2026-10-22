@@ -9,11 +9,13 @@ import type { Plan } from "./planSchema.js";
 import { resolveAgentId } from "./planValidator.js";
 import { V1_ELIGIBLE, buildRouterPrompt } from "./prompts/v1.js";
 import type { RouterCatalogueEntry } from "./prompts/v1.js";
+import type { RoutingContext } from './prompts/v1.js';
 
 export interface PlanRequest {
   message: string;
   conversationId: string;
   remainingTokens: number;
+  routing?: RoutingContext;
 }
 
 /**
@@ -34,6 +36,7 @@ export async function planTurn(
     conversationId: req.conversationId,
     eligible,
     remainingTokens: req.remainingTokens,
+    ...(req.routing ? { routing: req.routing } : {}),
   });
   const outcome = await chatWithFallback(transport, policy, messages, meter, creditGate);
   const plan = repairJson<Plan>(outcome.text, PlanSchema);

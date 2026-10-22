@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runSummarizeVideo } from "../src/agents/senior-educator/summarize-video.js";
-import {
-  buildFlashcardsMessages,
-  buildNotableQuotesMessages,
-  buildQuizQuestionsMessages,
-  buildVideoSummaryMessages,
-  formatMinuteStamp,
-  formatSecondStamp,
-} from "../src/agents/senior-educator/prompts/skillpassport/video-summary-v1.js";
 import { POLICY } from "../src/config/policy.js";
+import { WorkerError } from '../src/gateway/errors.js';
 import { dispatchEducator } from "../src/gateway/dispatchEducator.js";
 import { signAssertion } from "../src/security/executionAuth.js";
 import { fakeStores } from "./fakes.js";
@@ -60,40 +53,31 @@ function sequencedTransport(steps: Array<string | Error>): ModelTransport & { ca
   };
 }
 
-describe("video-summary prompt pack", () => {
-  it("formats segment timestamps like the source", () => {
-    expect(formatMinuteStamp(0)).toBe("[0:00]");
-    expect(formatMinuteStamp(125.5)).toBe("[2:05]");
-    expect(formatSecondStamp(125.5)).toBe("[125s]");
-  });
-
-  it("bounds summary inputs with the truncation marker", () => {
-    const long = "x".repeat(16000);
-    const messages = buildVideoSummaryMessages(long, segments);
-    expect(messages[1]?.content).toContain("[truncated]");
-    expect(messages[1]?.content).toContain("[2:05] Chlorophyll captures light.");
-    const short = buildVideoSummaryMessages("short", segments);
-    expect(short[1]?.content).not.toContain("[truncated]");
-  });
-
-  it("caps quote segments at 100 with second stamps", () => {
-    const many = Array.from({ length: 150 }, (_, i) => ({ start: i, text: `line ${i}` }));
-    const messages = buildNotableQuotesMessages(many);
-    expect(messages[1]?.content).toContain("[0s] line 0");
-    expect(messages[1]?.content).toContain("[99s] line 99");
-    expect(messages[1]?.content).not.toContain("line 100");
-  });
-
-  it("grounds quiz and flashcards in summary outputs", () => {
-    const quiz = buildQuizQuestionsMessages("transcript", "summary text", ["kp1"]);
-    expect(quiz[1]?.content).toContain("Summary: summary text");
-    expect(quiz[1]?.content).toContain("kp1");
-    const cards = buildFlashcardsMessages("transcript", ["kp1"], ["Biology"]);
-    expect(cards[1]?.content).toContain("Topics: Biology");
-  });
-});
-
 describe("summarize-video runner", () => {
+  it('does not convert an exhausted root or denied scope into empty success', async () => {
+    for (const code of ['BUDGET_EXCEEDED', 'FEATURE_ACCESS_DENIED', 'AI_CREDITS_PENDING'] as const) {
+      const transport = sequencedTransport([new WorkerError(code, 'Decided failure')]);
+      await expect(runSummarizeVideo(transport, policy, meter(), input)).rejects.toMatchObject({ code });
+      expect(transport.calls()).toBe(1);
+    }
+  });
+
+  it('propagates a decided failure after the summary succeeds', async () => {
+    const transport = sequencedTransport([summaryPayload, new WorkerError('BUDGET_EXCEEDED', 'Root exhausted')]);
+    await expect(runSummarizeVideo(transport, policy, meter(), input)).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' });
+  });
+  it('uses product prompt packs and inserts generated summary facts only into approved slots', async () => {
+    const seen: string[] = [];
+    let at = 0;
+    const transport: ModelTransport = { complete: async (_model, messages) => { seen.push(messages.at(-1)!.content); return { text: [summaryPayload, quotesPayload, quizPayload, flashcardsPayload][at++], usage: { inputTokens: 1, outputTokens: 1 } }; }, stream: async function* () {} };
+    const root = 'seniorEducator.summarize-video';
+    await runSummarizeVideo(transport, policy, meter(), { ...input, prompts: {
+      summary: { id: `${root}.summary`, version: '1', user: 'PRODUCT SUMMARY' }, quotes: { id: `${root}.quotes`, version: '1', user: 'PRODUCT QUOTES' },
+      quiz: { id: `${root}.quiz`, version: '1', parts: [{ text: 'PRODUCT QUIZ ' }, { slot: 'summary' }] },
+      flashcards: { id: `${root}.flashcards`, version: '1', parts: [{ text: 'PRODUCT CARDS ' }, { slot: 'topics' }] },
+    } });
+    expect(seen).toEqual(['PRODUCT SUMMARY', 'PRODUCT QUOTES', 'PRODUCT QUIZ Plants convert light.', 'PRODUCT CARDS Biology']);
+  });
   it("pins the source model chain and temperature", () => {
     expect(POLICY["seniorEducator.summarize-video"]).toMatchObject({
       models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
