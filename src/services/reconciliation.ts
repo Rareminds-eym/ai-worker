@@ -52,8 +52,9 @@ export async function reconcile(
   try {
     const stale = await deps.execStore.listStaleCreditInvocations(now - staleAfterMs, batchLimit);
     for (const s of stale) {
-      const outboxId = await deps.execStore.outboxAppend(
+      const outboxId = await deps.execStore.outboxAppendOnce(
         s.execution_id,
+        `unknown:${s.invocation_id}`,
         JSON.stringify({
           kind: "credit-invocation-unknown",
           executionId: s.execution_id,

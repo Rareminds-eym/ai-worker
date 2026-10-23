@@ -105,6 +105,8 @@ export interface IExecutionStore {
   getIdempotentOp(operationId: string): Promise<{ executionId: string; outcome: string } & IdempotencyIdentity | null>;
   putIdempotentOp(operationId: string, executionId: string, outcome: string, identity?: IdempotencyIdentity): Promise<boolean>;
   outboxAppend(executionId: string, event: string): Promise<number>;
+  outboxAppendOnce(executionId: string, eventKey: string, event: string): Promise<number>;
+  recordCreditOutcomeAndEvent(invocationId: string, outcome: CreditInvocationOutcome, event: string): Promise<number>;
   markDelivered(outboxId: number): Promise<void>;
   getOutbox(outboxId: number): Promise<{ execution_id: string; event: string; delivered: number } | null>;
   recordUsage(executionId: string, event: string, now: number): Promise<boolean>;
@@ -160,6 +162,8 @@ export interface IRateStore {
 
 /** Wire shape of the ExecutionLedger DO over RPC (all methods cross as promises). */
 interface ExecutionLedgerRpc {
+  outboxAppendOnce(executionId: string, eventKey: string, event: string): Promise<number>;
+  recordCreditOutcomeAndEvent(invocationId: string, outcome: CreditInvocationOutcome, event: string): Promise<number>;
   expireVideoReplayResults(now: number, limit: number): Promise<void>;
   getExecution(
     id: string,
@@ -245,6 +249,8 @@ interface BudgetLedgerRpc {
 export function doExecutionStore(stub: DurableObjectStub): IExecutionStore {
   const rpc = stub as unknown as ExecutionLedgerRpc;
   return {
+    outboxAppendOnce: (executionId, key, event) => rpc.outboxAppendOnce(executionId,key,event),
+    recordCreditOutcomeAndEvent: (invocationId, outcome, event) => rpc.recordCreditOutcomeAndEvent(invocationId,outcome,event),
     expireVideoReplayResults: (now, limit) => rpc.expireVideoReplayResults(now, limit),
     getExecution: (id) => rpc.getExecution(id),
     createExecution: (id, now, owner) => rpc.createExecution(id, now, owner),

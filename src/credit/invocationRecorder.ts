@@ -186,8 +186,7 @@ export function createCreditRecorder(ref: CreditOperationRef, deps: CreditRecord
 
     async recordOutcome(outcome: CreditInvocationOutcome): Promise<void> {
       const now = deps.nowMs();
-      try {
-        await deps.store.recordCreditOutcome(outcome.invocationId, {
+      const outboxId = await deps.store.recordCreditOutcomeAndEvent(outcome.invocationId, {
           logCandidate: outcome.logCandidate,
           inputTokens: outcome.inputTokens,
           outputTokens: outcome.outputTokens,
@@ -195,13 +194,7 @@ export function createCreditRecorder(ref: CreditOperationRef, deps: CreditRecord
           ok: outcome.ok,
           errorKind: outcome.errorKind,
           now,
-        });
-      } catch {
-        // Local outcome loss must not mask provider results or trigger a
-        // provider retry; the outbox event below still carries settlement
-        // evidence and the stale sweep covers the missing row state.
-      }
-      const outboxId = await deps.store.outboxAppend(ref.executionId, creditOutboxEvent(ref, outcome, now));
+        }, creditOutboxEvent(ref, outcome, now));
       if (deps.sendUsage) {
         try {
           await deps.sendUsage({ outboxId, executionId: ref.executionId });

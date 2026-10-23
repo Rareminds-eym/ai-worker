@@ -53,10 +53,12 @@ async function attemptCreditFinish(
   deps: FinalizeDeps,
   operationRecordId: string | undefined,
   state: string = "completed",
+  outboxId?: number,
 ): Promise<void> {
   if (!operationRecordId || !deps.creditFinisher) return;
   try {
-    await deps.creditFinisher.finish(operationRecordId, state);
+    const result = await deps.creditFinisher.finish(operationRecordId, state);
+    if (result.ok && outboxId !== undefined) await deps.execStore.markDelivered(outboxId);
   } catch (err) {
     console.error(JSON.stringify({
       level: "error",
@@ -112,9 +114,20 @@ export async function finalizeExecution(
     throw new Error("FINALIZE_SETTLE_FAILED");
   }
 
+  // Persist closure intent BEFORE terminal state, including zero-invocation roots.
+  // A queue consumer derives the winning state from storage (cancel may win).
+  const finishId = outcome.creditOperationRecordId ? await deps.execStore.outboxAppendOnce(
+    executionId, `credit-finish:${executionId}`,
+    JSON.stringify({kind:'credit-finish',executionId,operationRecordId:outcome.creditOperationRecordId}),
+  ) : undefined;
   const transitioned = await deps.execStore.transitionTerminal(executionId, outcome.state, result, deps.nowMs());
+  let finishQueued=false;
+  if (finishId !== undefined && deps.sendUsage) {
+    try { await deps.sendUsage({outboxId:finishId,executionId});finishQueued=true; } catch { /* durable redelivery */ }
+  }
   if (transitioned) {
-    await attemptCreditFinish(deps, outcome.creditOperationRecordId, outcome.state === "completed" ? "completed" : "cancelled");
+    // The durable queue owns closure when acknowledged; no foreground SSO wait.
+    if(!finishQueued)await attemptCreditFinish(deps, outcome.creditOperationRecordId, outcome.state === "completed" ? "completed" : "cancelled",finishId);
     const now = deps.nowMs();
     const outboxId = await deps.execStore.outboxAppend(
       executionId,
@@ -174,7 +187,7 @@ export async function finalizeExecution(
           // Left undelivered for reconciler
         }
       }
-      await attemptCreditFinish(deps, outcome.creditOperationRecordId, exec.state === "completed" ? "completed" : "cancelled");
+      if(!finishQueued)await attemptCreditFinish(deps, outcome.creditOperationRecordId, exec.state === "completed" ? "completed" : "cancelled",finishId);
     }
   } catch {
     // Recovery outbox failures are best-effort; reconciler will retry via

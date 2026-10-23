@@ -20,6 +20,7 @@ export interface EvidenceAdapterRequest {
   /** The already-selected task, e.g. `careerTalentStrategist.chat`. */
   task: string;
   query?: string;
+  catalogPins?: Array<{kind:'role'|'course';id:string;revision:string}>;
   /** Root execution time remaining; local transport budget, never authority. */
   remainingMs?: number;
   /** Allowlisted evidence kinds the task needs. */

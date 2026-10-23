@@ -12,6 +12,7 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
   const idem = new Map<string, { executionId: string; outcome: string; actor: string; action: string; payloadHash: string }>();
   const plans = new Map<string, { execution_id: string; manifest_version: string; feature: string; input_revision: string }>();
   const outbox = new Map<number, { executionId: string; event: string; delivered: boolean }>();
+  const eventKeys = new Map<string, number>();
   const usage = new Map<string, string>();
   const creditInv = new Map<string, {
     invocation_id: string; execution_id: string; operation_record_id: string; model: string;
@@ -22,6 +23,20 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
   const budgets = new Map<string, { cap: number; reserved: number; spent: number }>();
   const { methods: snapshotStoreMethods, rows: snapshotRows } = snapshotState();
   const exec: IExecutionStore = {
+    outboxAppendOnce: async (executionId,key,event) => {
+      const prior = eventKeys.get(key);
+      if (prior !== undefined) {
+        if (outbox.get(prior)?.executionId !== executionId) throw new Error('Outbox event identity conflict');
+        return prior;
+      }
+      const id = await exec.outboxAppend(executionId,event); eventKeys.set(key,id); return id;
+    },
+    recordCreditOutcomeAndEvent: async (invocationId,outcome,event) => {
+      const row=creditInv.get(invocationId), parsed=JSON.parse(event);
+      if (!row || !['dispatched','outcome-recorded'].includes(row.state) || parsed.kind!=='credit-invocation' || parsed.invocationId!==invocationId || parsed.executionId!==row.execution_id) throw new Error('Credit outcome identity conflict');
+      const id=await exec.outboxAppendOnce(row.execution_id,`invocation:${invocationId}`,event);
+      await exec.recordCreditOutcome(invocationId,outcome); return id;
+    },
     ...snapshotStoreMethods,
     listExpiredContextSnapshots: async (now, limit) => [...snapshotRows.values()].filter(row => row.expires_at <= now).slice(0, limit).map(row => ({ snapshot_id: row.snapshot_id, root_id: row.root_id, turn_id: row.turn_id, task_id: row.task_id })),
     getExecution: async (id) => executions.get(id) ?? null,

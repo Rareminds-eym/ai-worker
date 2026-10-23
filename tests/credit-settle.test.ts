@@ -47,6 +47,8 @@ describe("credit outbox dispatch", () => {
         if (fail) throw new Error("queue unavailable");
       },
     });
+    await rec.registerInvocation('inv-1','m1');
+    await rec.recordDispatch('inv-1','m1');
     await rec.recordOutcome({ invocationId: "inv-1", model: "m1", dispatched: true, ok: true,
       inputTokens: 10, outputTokens: 5, latencyMs: 50, logCandidate: "log-1", errorKind: null });
     expect(sent).toHaveLength(1);

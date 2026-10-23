@@ -17,6 +17,8 @@ export const FRESHNESS_HORIZON_BY_KIND: Readonly<Record<string, number>> = Objec
   "learner.courses": 7 * 24 * 60 * 60 * 1000,
   "learner.progress": 7 * 24 * 60 * 60 * 1000,
   "opportunities.recommended": 24 * 60 * 60 * 1000,
+  'roles.recommended': 10 * 60 * 1000,
+  'courses.recommended': 10 * 60 * 1000,
 });
 
 /**

@@ -28,6 +28,9 @@ export class ExecutionLedger extends DurableObject<Env> {
         sql.exec(`CREATE TABLE IF NOT EXISTS usage_events (
           execution_id TEXT PRIMARY KEY, event TEXT NOT NULL, recorded_at INTEGER NOT NULL
         )`);
+        const outboxCols = new Set(sql.exec<{ name: string }>('PRAGMA table_info(outbox)').toArray().map(c => c.name));
+        if (!outboxCols.has('event_key')) sql.exec('ALTER TABLE outbox ADD COLUMN event_key TEXT');
+        sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS outbox_event_key_idx ON outbox(event_key)');
         sql.exec(`CREATE TABLE IF NOT EXISTS plans (
           operation_id TEXT PRIMARY KEY, execution_id TEXT NOT NULL,
           manifest_version TEXT NOT NULL, feature TEXT NOT NULL,
@@ -229,6 +232,31 @@ export class ExecutionLedger extends DurableObject<Env> {
 
   async markDelivered(outboxId: number): Promise<void> {
     (await this.storage()).exec("UPDATE outbox SET delivered = 1 WHERE id = ?", outboxId);
+  }
+
+  /** Stable event identity survives queue acknowledgement loss and racing sweeps. */
+  async outboxAppendOnce(executionId: string, eventKey: string, event: string): Promise<number> {
+    const sql = await this.storage();
+    return this.ctx.storage.transactionSync(() => this.appendOnce(sql, executionId, eventKey, event));
+  }
+
+  private appendOnce(sql: SqlStorage, executionId: string, eventKey: string, event: string): number {
+    sql.exec('INSERT INTO outbox(execution_id,event,event_key) VALUES(?,?,?) ON CONFLICT(event_key) DO NOTHING', executionId, event, eventKey);
+    const row = sql.exec<{ id: number; execution_id: string }>('SELECT id,execution_id FROM outbox WHERE event_key=?',eventKey).toArray()[0];
+    if (!row || row.execution_id !== executionId) throw new Error('Outbox event identity conflict');
+    return row.id;
+  }
+
+  /** Outcome and settlement event commit together or both roll back. */
+  async recordCreditOutcomeAndEvent(invocationId: string, outcome: import('../services/stores.js').CreditInvocationOutcome, event: string): Promise<number> {
+    const sql = await this.storage();
+    const parsed = JSON.parse(event) as { invocationId?: string; executionId?: string; kind?: string };
+    return this.ctx.storage.transactionSync(() => {
+      const row = sql.exec<{ execution_id: string; state: string }>('SELECT execution_id,state FROM credit_invocations WHERE invocation_id=?',invocationId).toArray()[0];
+      if (!row || !['dispatched','outcome-recorded'].includes(row.state) || parsed.kind !== 'credit-invocation' || parsed.invocationId !== invocationId || parsed.executionId !== row.execution_id) throw new Error('Credit outcome identity conflict');
+      if (row.state === 'dispatched') sql.exec(`UPDATE credit_invocations SET state='outcome-recorded',log_candidate=?,input_tokens=?,output_tokens=?,latency_ms=?,ok=?,error_kind=?,updated_at=? WHERE invocation_id=?`,outcome.logCandidate,outcome.inputTokens,outcome.outputTokens,outcome.latencyMs,outcome.ok?1:0,outcome.errorKind,outcome.now,invocationId);
+      return this.appendOnce(sql,row.execution_id,`invocation:${invocationId}`,event);
+    });
   }
 
   async getOutbox(outboxId: number): Promise<{ execution_id: string; event: string; delivered: number } | null> {

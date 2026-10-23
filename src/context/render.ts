@@ -47,6 +47,9 @@ export function renderEvidenceBlock(bundle: ContextBundle): string {
       if (item.kind === 'platform.guide') {
         lines.push('Static platform documentation only. This does not prove learner enrollment, entitlement or current account state.');
       }
+      if(item.kind==='roles.recommended'||item.kind==='courses.recommended') {
+        lines.push('Retrieved catalog suggestions only: use listed IDs/titles and supplied catalog links. Do not invent alternatives, eligibility, enrollment or success probabilities. Similarity is relevance, not suitability. no_matches is a completed empty search.');
+      }
       lines.push(`- ${item.text}${marker} [source: ${item.source}]`);
     }
   }

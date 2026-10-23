@@ -8,7 +8,7 @@ export function requireApprovedAppPromptVersion(input: OrchestratorRequestInput)
   if (input.kind === 'task' && input.task.action === 'careerTalentStrategist.chat') {
     const version = input.task.input.systemVersion;
     // Unversioned frozen turns remain compatible; their content stays signed.
-    if (version !== undefined && version !== '4.0.0') throw new WorkerError('INVALID_INPUT', 'The Career app prompt version is not enabled');
+    if (version !== undefined && !['4.0.0','4.1.0'].includes(version)) throw new WorkerError('INVALID_INPUT', 'The Career app prompt version is not enabled');
     return;
   }
   if (input.kind === 'task' && input.task.action === 'seniorEducator.summarize-video') {

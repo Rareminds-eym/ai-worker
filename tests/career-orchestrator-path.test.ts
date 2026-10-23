@@ -272,6 +272,26 @@ describe("orchestrator-only career path (pilot)", () => {
     expect(t.streamed[0][1]).toEqual({ role: 'user', content: 'Earlier question' });
   });
 
+  it('requests catalog retrieval through explicit orchestrator context and forwards the real course to one persona stream', async () => {
+    const fetchMock=vi.fn(async (_url:unknown, _init?:RequestInit)=>Response.json({ ...evidenceResponse,data:{...evidenceResponse.data,
+      evidence:[...evidenceResponse.data.evidence,{kind:'courses.recommended',reference:'catalog:course',source:'skillpassport:career-rag:course',
+        gatheredAt:new Date(1_700_000_010_000).toISOString(),text:JSON.stringify({status:'matches',items:[{
+          id:'11111111-1111-4111-8111-111111111111',revision:'a'.repeat(64),title:'SQL basics',catalogUrl:'/learner/courses',
+        }]})}],
+    }}));
+    vi.stubGlobal('fetch',fetchMock);
+    const assertion=await issueAssertion(secret,{...claims,promptHash:await hashPlatformPrompt({system:'PLATFORM OWNED INSTRUCTIONS'})});
+    const t=recordingTransport();
+    const response=await dispatchOrchestrator(depsFor(fakeStores(),t.transport,{
+      evidenceEnv:{SKILLPASSPORT_URL:'http://127.0.0.1:8788',EVIDENCE_SHARED_SECRET:'test-evidence-secret-that-is-long-enough-32'},
+    }),{...bodyFor(assertion,'op-rag-context'),input:{kind:'task',task:{action:'careerTalentStrategist.chat',input:{...chatTask.input,system:'PLATFORM OWNED INSTRUCTIONS'}}}});
+    const events=sseTextToEvents(await response.text());
+    expect(events.at(-1)).toMatchObject({type:'completed',outcome:'answered'});
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).kinds).toContain('courses.recommended');
+    expect(t.streamed[0][0].content).toContain('SQL basics');expect(t.streamed[0][0].content).toContain('not suitability');
+    expect(t.streams()).toBe(1);
+  });
+
   it("fails closed without evidence configuration even when the legacy pilot flag is off", async () => {
     const fetchMock = vi.fn(async () => {
       throw new Error("must not read evidence");

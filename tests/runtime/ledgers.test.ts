@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -7,6 +7,36 @@ import { describe, expect, it } from "vitest";
  * admissions serialize (exactly-once idempotency, capped budgets/rate).
  */
 describe("ledger atomicity under concurrency", () => {
+  it('rolls back outcome when settlement event persistence fails, then converges on one event', async () => {
+    const stub=env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName('atomic-credit-outcome'));
+    await stub.prepareCreditInvocation({invocationId:'inv-atomic',executionId:'root-atomic',operationRecordId:'op-atomic',model:'m',now:1});
+    await stub.markCreditDispatch('inv-atomic',2);
+    const outcome={logCandidate:'log',inputTokens:10,outputTokens:5,latencyMs:2,ok:true,errorKind:null,now:3};
+    const event=JSON.stringify({kind:'credit-invocation',invocationId:'inv-atomic',executionId:'root-atomic'});
+    await runInDurableObject(stub,(_instance,state)=>{
+      state.storage.sql.exec("CREATE TRIGGER fail_outbox BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT,'injected outbox failure'); END");
+    });
+    const failed=await runInDurableObject(stub,async instance=>{
+      try { await instance.recordCreditOutcomeAndEvent('inv-atomic',outcome,event); return false; }
+      catch { return true; }
+    });
+    expect(failed).toBe(true);
+    expect((await stub.getCreditInvocation('inv-atomic'))?.state).toBe('dispatched');
+    expect(await stub.listUndelivered(10)).toHaveLength(0);
+    await runInDurableObject(stub,(_instance,state)=>{state.storage.sql.exec('DROP TRIGGER fail_outbox');});
+    const ids=await Promise.all(Array.from({length:6},()=>stub.recordCreditOutcomeAndEvent('inv-atomic',outcome,event)));
+    expect(new Set(ids).size).toBe(1);
+    expect((await stub.getCreditInvocation('inv-atomic'))?.state).toBe('outcome-recorded');
+    expect(await stub.listUndelivered(10)).toHaveLength(1);
+  });
+
+  it('deduplicates root finish intents even after delivery',async()=>{
+    const stub=env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName('finish-intent'));
+    const id=await stub.outboxAppendOnce('root-finish','credit-finish:root-finish','{}');
+    await stub.markDelivered(id);
+    expect(await stub.outboxAppendOnce('root-finish','credit-finish:root-finish','{}')).toBe(id);
+    expect(await stub.listUndelivered(10)).toHaveLength(0);
+  });
   it('expires only bounded completed video replay payloads while preserving execution identity', async () => {
     const stub = env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName('video-replay-retention'));
     for (const [id, result] of [['expired', JSON.stringify({ kind: 'video-replay-v1', expiresAt: 1000 })],

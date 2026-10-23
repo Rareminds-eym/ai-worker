@@ -8,7 +8,7 @@ export const PRODUCT_KNOWLEDGE = {
       "reviewedAt": "2026-10-21T00:00:00.000Z",
       "reviewedBy": "source-audit",
       "source": "skillpassport/src/app/routes/learnerRoutes.jsx",
-      "sourceRevision": "df91248bb96274e1d2c50f321e677420ad34c596",
+      "sourceRevision": "c0734a5f87d6dc81c55abf43b985625bede2a011",
       "allowedExternalHosts": []
     },
     "links": [
@@ -1005,6 +1005,6 @@ export const PRODUCT_KNOWLEDGE = {
         "body": "Sign in with your learner account and open Timeline. Explore profile milestones grouped into education, experience, projects, certifications, and achievements. Entries depend on your saved profile data and visibility or approval status."
       }
     ],
-    "hash": "999984bde8b822208f82c78467d021bf048314cb1775d062becfd84a8652f2f0"
+    "hash": "284f84d3fae8aa7754732234cdcabe4bab058c8c765dc57e4356339d4d7feb3c"
   }
 } as const;

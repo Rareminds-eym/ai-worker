@@ -5,3 +5,4 @@ AI_ASSERT_SECRET=dev-only-placeholder-min-32-chars-long-assert
 AI_GATEWAY_ID=dev-gateway-id
 # Product evidence API shared HMAC secret (must match the SkillPassport side).
 EVIDENCE_SHARED_SECRET=dev-only-placeholder-min-32-chars-evidence
+# Catalog retrieval uses the product adapter; its generic schema and index must be ready.

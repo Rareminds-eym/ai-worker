@@ -128,7 +128,7 @@ export class SkillPassportEvidenceAdapter implements EvidenceAdapter {
       const result = await this.readEvidence({ ...request, remainingMs });
       // Read-only retries use fresh nonces. Never retry denial, replay, malformed
       // data, redirects or a spent deadline; no model/credit operation is retried.
-      if (attempt === 1 || result.kind !== 'unavailable' ||
+      if (request.kinds.some(kind=>kind==='roles.recommended'||kind==='courses.recommended') || attempt === 1 || result.kind !== 'unavailable' ||
           !/evidence service (?:unreachable:|returned (?:429|502|503|504)$)/.test(result.reason)) return result;
       const delay = 20 + Math.floor(Math.random() * 40);
       if (deadline - Date.now() <= delay) return result;
@@ -159,9 +159,10 @@ export class SkillPassportEvidenceAdapter implements EvidenceAdapter {
       ...(request.tenantId ? { tenantId: request.tenantId } : {}),
       task: request.task,
       ...(request.query !== undefined ? { query: request.query.slice(0, 1000) } : {}),
+      ...(request.catalogPins !== undefined ? {catalogPins:request.catalogPins} : {}),
       kinds,
       resources: request.resources,
-      expiresAt: new Date(Date.now() + REQUEST_TTL_MS).toISOString(),
+      expiresAt: new Date(Date.now() + Math.min(REQUEST_TTL_MS, request.remainingMs ?? DEFAULT_TIMEOUT_MS)).toISOString(),
       nonce: crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, ""),
     });
     if (utf8Bytes(body) > MAX_REQUEST_BYTES) {
@@ -266,6 +267,8 @@ function describe(error: unknown): string {
 
 /** Evidence kinds a task may ask for. Kept here so callers cannot widen it. */
 export const SUPPORTED_EVIDENCE_KINDS: readonly EvidenceKind[] = [
+  'roles.recommended',
+  'courses.recommended',
   'course.lesson',
   'course.summary',
   "learner.profile",

@@ -21,7 +21,7 @@ import { sha256Hex } from '../adapters/signing.js';
 import { runEducatorMaterialTurn, toEducatorMaterialInput } from '../agents/senior-educator/educator-material.js';
 import { runTutorSuggestions } from '../agents/senior-educator/tutor-suggestions.js';
 import { runTutorChatTurn } from '../agents/senior-educator/tutor-chat.js';
-import { POLICY } from "../config/policy.js";
+import { POLICY, CAREER_OUTPUT_LIMITS } from "../config/policy.js";
 import { WorkerError } from "../gateway/errors.js";
 import type { Meter, ModelPolicy, ModelTransport } from "../integrations/llm/client.js";
 import type { CreditFallbackGate } from '../integrations/llm/runner.js';
@@ -108,7 +108,8 @@ export async function invokeTask(
     if (!parsed.success) {
       throw new WorkerError("INVALID_INPUT", "Chat task input failed validation");
     }
-    const events = runChatTurn(ctx.transport, taskPolicy("careerTalentStrategist.chat"), ctx.meter, {
+    const policy={...taskPolicy('careerTalentStrategist.chat'),maxTokens:CAREER_OUTPUT_LIMITS[parsed.data.responseProfile??'concise']};
+    const events = runChatTurn(ctx.transport, policy, ctx.meter, {
       conversationId: parsed.data.conversationId,
       message: parsed.data.message,
       requestId: ctx.requestId,

@@ -131,3 +131,6 @@ export const POLICY: Record<string, ActionPolicy> = {
   },
 };
 
+/** Explicit product-authorized depth; concise remains the existing default. */
+export const CAREER_OUTPUT_LIMITS = Object.freeze({concise:500,standard:1500,detailed:3000});
+

@@ -97,6 +97,19 @@ export async function handleUsageBatch(
     if (!row || row.execution_id !== parsed.executionId) {
       throw new WorkerError("INVALID_INPUT", "Usage message references unknown outbox row");
     }
+    if (row.delivered) { message.ack(); continue; }
+    const rootEvent = JSON.parse(row.event) as {kind?:string;executionId?:string;operationRecordId?:string};
+    if (rootEvent.kind === 'credit-finish') {
+      if (rootEvent.executionId !== parsed.executionId || !rootEvent.operationRecordId) throw new WorkerError('INVALID_INPUT','Invalid credit finish event');
+      const root = await deps.execStore.getExecution(parsed.executionId);
+      if (!deps.credit) throw new WorkerError('DEPENDENCY_UNAVAILABLE','Credit settlement not wired');
+      if (root && root.state !== 'running') {
+        const finished = await deps.credit.sso.finishCareerOperation({operationRecordId:rootEvent.operationRecordId,state:root.state==='completed'?'completed':'cancelled'});
+        if (finished.ok) { await deps.execStore.markDelivered(parsed.outboxId); message.ack(); continue; }
+      }
+      if (message.retry) { message.retry(); continue; }
+      throw new WorkerError('DEPENDENCY_UNAVAILABLE','Credit finish pending');
+    }
     const creditEvent = parseCreditEvent(row.event);
     if (!creditEvent) {
       await deps.execStore.recordUsage(parsed.executionId, row.event, deps.nowMs());

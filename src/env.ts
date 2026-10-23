@@ -1,6 +1,7 @@
 import type { SsoCreditBinding } from "./credit/ssoCreditClient.js";
 
 export interface Env {  ENVIRONMENT?: string;
+  /** Requires matching Pages flag, catalog migration and indexed 1536-D documents. */
   ALLOWED_ORIGINS?: string;
   /** Workers AI binding for text generation (GLM/Nemotron). Required. */
   AI: Ai;

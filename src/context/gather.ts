@@ -1,5 +1,6 @@
 import {
   CONTEXT_MAX_ITEMS,
+  EVIDENCE_MAX_KINDS,
   type ContextBundle,
   type ContextItem,
   type EvidenceKind,
@@ -8,6 +9,7 @@ import { runGather } from "../agents/context-specialist/index.js";
 import { adapterFor } from "../adapters/registry.js";
 import type { Env } from "../env.js";
 import { requirementsFor } from "./requirements.js";
+import { recommendationKinds, pinnedCatalog } from './career-rag.js';
 import { lookupKnowledge } from '../knowledge/lookup.js';
 import {
   claimSnapshot,
@@ -109,7 +111,9 @@ export async function gatherContext(env: Env, input: GatherInput): Promise<Gathe
   }
 
   const required = requirements.required;
-  const optional = requirements.optional;
+  const rag = input.action === 'career-talent-strategist.chat'
+    ? recommendationKinds(input.query ?? '') : [];
+  const optional = [...rag,...requirements.optional].slice(0,EVIDENCE_MAX_KINDS-required.length);
 
   // A task that needs no personal evidence must not read any: the gate
   // returns an approved empty bundle instead of skipping the gate.
@@ -226,6 +230,10 @@ export async function gatherContext(env: Env, input: GatherInput): Promise<Gathe
   }
 
   if (claim.kind === "reused") {
+    let catalogPins;
+    try { catalogPins=pinnedCatalog(claim.bundle); }
+    catch { return {kind:'snapshot_failed',reason:'Pinned catalog evidence is invalid'}; }
+    if(catalogPins !== undefined && rag.length === 0) return {kind:'unavailable',reason:'Catalog retrieval is disabled for this task'};
     // Re-authorize before replay: revoked access denies the replay even
     // though the evidence is still pinned.
     const replay = await replaySnapshot(
@@ -239,7 +247,10 @@ export async function gatherContext(env: Env, input: GatherInput): Promise<Gathe
           actorId: input.actorId,
           ...(input.tenantId ? { tenantId: input.tenantId } : {}),
           task: input.action,
-          kinds,
+          ...(catalogPins !== undefined ? {catalogPins} : {}),
+          ...(input.remainingMs !== undefined ? {remainingMs:input.remainingMs} : {}),
+          // Enabling RAG must not upgrade an already-frozen legacy snapshot.
+          kinds: catalogPins === undefined ? kinds.filter(kind=>kind!=='roles.recommended'&&kind!=='courses.recommended') : kinds,
           resources: pinned,
           requestId: input.requestId,
         });
