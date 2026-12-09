@@ -31,6 +31,7 @@ export function validateCoreGraph(platforms: readonly CorePlatform[], request: C
     if (action.orchestration || !policy.allowedActions.includes(action.action) || !entitlements.includes(action.featureKey)
         || action.billingProfile !== root.billingProfile) throw new WorkerError('FEATURE_ACCESS_DENIED', 'Step is outside root execution scope');
     composeCoreMessages(step.input, now);
+    if (action.media || step.input.generation) throw new WorkerError('INVALID_INPUT', 'Media and per-call generation hints are not supported as graph steps');
     return { step, action };
   });
   const sorted: GraphStep[] = [];

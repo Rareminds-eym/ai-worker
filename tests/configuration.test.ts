@@ -12,7 +12,9 @@ describe('neutral action registration', () => {
       expect(action.action).not.toMatch(/strategist|educator|persona|navigator/i);
       expect(action.tokenBudget).toBeGreaterThanOrEqual(action.model.maxTokens);
       expect(action.model.timeoutMs).toBeGreaterThan(0);
-      expect(action.model.models).toEqual([MODELS.reasoning_primary, MODELS.reasoning_secondary]);
+      expect(action.model.models).toEqual(action.media ? [action.media === 'transcribe' ? MODELS.speech_to_text_primary : MODELS.text_to_speech_primary]
+        : action.action.startsWith('facilitator.') && action.action !== 'facilitator.suggestions' ? [MODELS.instruction_primary]
+        : [MODELS.reasoning_primary, MODELS.reasoning_secondary]);
       expect(action.billingProfile).toBe(action.action === 'career.chat' ? 'career_ai' : 'platform_funded');
     }
   });

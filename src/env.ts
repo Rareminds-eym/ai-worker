@@ -7,6 +7,9 @@ export interface Env {  ENVIRONMENT?: string;
   AI: Ai;
   /** AI Gateway ID for Workers AI observability. Must belong to the worker's account. */
   AI_GATEWAY_ID?: string;
+  CF_ACCOUNT_ID?: string;
+  CF_AIG_TOKEN?: string;
+  OPENROUTER_API_KEY?: string;
   /** Shared HMAC secret for Pages-issued execution assertions. */
   AI_ASSERT_SECRET?: string;
   EXECUTION_LEDGER?: DurableObjectNamespace;

@@ -3,6 +3,7 @@ import { isRetryable, withRetry, normalizeBindingError } from "@/integrations/ll
 import { SseDecoder } from "@/integrations/llm/streamDecoder.js";
 import { WorkerError } from "@/gateway/errors.js";
 import type { CreditAttemptRecorder } from "@/credit/invocationRecorder.js";
+import { MODELS } from '@/config/models.js';
 
 /** Verified Gateway log shape used for cost settlement (30-credit plan). */
 export interface GatewayLogEntry {
@@ -40,6 +41,8 @@ export interface CreditAttemptTracking {
   executionId: string;
   operationId: string;
   sessionId: string;
+  platform?: string;
+  action?: string;
 }
 
 export interface CloudflareAdapterConfig {
@@ -146,6 +149,8 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
           execution_id: config.credit.executionId,
           operation_id: config.credit.operationId,
           session_id: config.credit.sessionId,
+          ...(config.credit.platform ? { platform: config.credit.platform } : {}),
+          ...(config.credit.action ? { action: config.credit.action } : {}),
         },
       },
     };
@@ -238,7 +243,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
           max_completion_tokens: policy.maxTokens,
           temperature: policy.temperature,
           stream: false,
-          chat_template_kwargs: { enable_thinking: policy.thinking ?? false },
+          ...(model === MODELS.reasoning_primary ? { chat_template_kwargs: { enable_thinking: policy.thinking ?? false } } : {}),
         },
         policy,
       );
@@ -274,7 +279,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         await recordInvalid();
         throw new WorkerError("INVALID_MODEL_OUTPUT", providerError.slice(0, 200));
       }
-      if (json.finish_reason === "length") {
+      if (json.finish_reason === "length" || json.choices?.[0]?.finish_reason === 'length') {
         await recordInvalid();
         throw new WorkerError("INVALID_MODEL_OUTPUT", "Truncated provider response");
       }
@@ -312,7 +317,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
           max_completion_tokens: policy.maxTokens,
           temperature: policy.temperature,
           stream: true,
-          chat_template_kwargs: { enable_thinking: policy.thinking ?? false },
+          ...(model === MODELS.reasoning_primary ? { chat_template_kwargs: { enable_thinking: policy.thinking ?? false } } : {}),
         },
         policy,
       );
@@ -382,6 +387,8 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
               yield { text: chunk.text };
             }
             if (chunk.usage) usage = chunk.usage;
+            if (chunk.finishReason === 'length') throw new WorkerError('PARTIAL_MODEL_OUTPUT', 'MODEL_OUTPUT_LIMIT');
+            if (chunk.finishReason && chunk.finishReason !== 'stop') throw failAfterText('Provider did not complete the response');
             if (chunk.done) {
               if (usage) yield { usage };
               yield { done: true };
@@ -414,6 +421,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         await recordTerminal(false, classifyError(failure));
         throw failure;
       } finally {
+        try { await withDeadline(reader.cancel(), 1000); } catch { /* Preserve the original outcome. */ }
         try {
           reader.releaseLock();
         } catch {

@@ -39,6 +39,7 @@ export default {
       {
         execStore: store,
         nowMs: () => Date.now(),
+        gateway: env.AI ? { ai: env.AI, gatewayId: env.AI_GATEWAY_ID, openRouterApiKey: env.OPENROUTER_API_KEY } : undefined,
         // Credit settlement wiring: present only when both the Gateway
         // reader and the SSO wallet are bound. Absent → credit outbox
         // events fail loudly (misconfiguration pages, spend never leaks).

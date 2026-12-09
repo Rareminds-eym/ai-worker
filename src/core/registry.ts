@@ -3,6 +3,8 @@ import type { ModelPolicy } from "@/integrations/llm/client.js";
 import { WorkerError } from "@/gateway/errors.js";
 
 export interface CoreAction {
+  requiresGateway?: boolean;
+  media?: 'transcribe' | 'speak';
   action: string;
   version: string;
   mode: "response" | "stream";
@@ -39,6 +41,12 @@ export function resolveCoreAction(platforms: readonly CorePlatform[], request: C
   if (action.mode !== request.mode || action.promptId !== request.input.prompt.id || action.promptVersion !== request.input.prompt.version
       || action.output?.id !== request.input.outputSchemaId) {
     throw new WorkerError("INVALID_INPUT", "Request does not match the registered action contract");
+  }
+  if (action.media !== request.input.media?.kind || (action.media && (request.input.orchestration || action.mode !== 'response' || action.billingProfile !== 'platform_funded'))) {
+    throw new WorkerError('INVALID_INPUT', 'Media input does not match action policy');
+  }
+  if (request.input.generation?.maxOutputTokens && request.input.generation.maxOutputTokens > action.model.maxTokens) {
+    throw new WorkerError('INVALID_INPUT', 'Requested output exceeds registered policy');
   }
   const inputChars = request.input.prompt.system.length + request.input.message.length
     + request.input.history.reduce((sum, item) => sum + item.content.length, 0)

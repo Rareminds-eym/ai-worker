@@ -2,7 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { AiResult, ExecutionStatus, AiServiceContract } from '@rareminds-eym/ai-protocol';
 import type { Env } from "@/env.js";
 import type { ExecutionDeps } from "@/core/dependencies.js";
-import { cloudflareTransport } from "@/integrations/llm/cloudflareAdapter.js";
+import { modelTransport } from '@/integrations/llm/transport.js';
 import { doBudgetStore, doExecutionStore, doRateStore } from "@/services/stores.js";
 import { timeboxedSso } from "@/credit/ssoCreditClient.js";
 import { cancelExecution, getStatus } from "@/gateway/status.js";
@@ -23,13 +23,15 @@ function depsFromEnv(env: Env): ExecutionDeps {
         await env.USAGE_QUEUE?.send(message);
       }
     : undefined;
+  const openRouter = { accountId: env.CF_ACCOUNT_ID, apiKey: env.OPENROUTER_API_KEY, gatewayToken: env.CF_AIG_TOKEN };
   return {
     execStore: doExecutionStore(env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("v1"))),
     budgetStore: doBudgetStore(env.BUDGET_LEDGER.get(env.BUDGET_LEDGER.idFromName("v1"))),
     rateStore: doRateStore(env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName("v1"))),
     newExecutionId: () => crypto.randomUUID(),
     nowMs: () => Date.now(),
-    transport: cloudflareTransport({ ai: env.AI, gatewayId: env.AI_GATEWAY_ID }),
+    transport: modelTransport(env.AI, env.AI_GATEWAY_ID, openRouter),
+    openRouter,
     sendUsage,
     // SSO wallet is optional at wiring time; chat admission fails closed
     // without it (DEPENDENCY_UNAVAILABLE), other features never touch it.

@@ -4,6 +4,7 @@ import { CoreRequestSchema, serializeCoreIdentity } from '@rareminds-eym/ai-prot
 import { executeCore } from '@/core/execute.js';
 import { doBudgetStore, doExecutionStore, doRateStore } from '@/services/stores.js';
 import { signAssertion } from '@/security/executionAuth.js';
+import { corePlatforms } from '@/core/configuration.js';
 import { getStatus } from '@/gateway/status.js';
 
 describe('Intelligent Core with real Durable Object storage', () => {
@@ -38,4 +39,26 @@ describe('Intelligent Core with real Durable Object storage', () => {
     expect(await executeCore(deps, request)).toEqual(answer);
     expect(calls).toBe(1);
   });
+});
+
+it('admits signed speech through real SQLite ledgers and traces one provider invocation', async () => {
+  const secret='offline-media-runtime-secret-32-characters'; const now=Date.now();
+  const store=doExecutionStore(env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName('media-runtime')));
+  const request=CoreRequestSchema.parse({contractVersion:'core/1',requestId:'r',operationId:'media-runtime-op',executionAssertion:'pending',
+    actor:{actorId:'u',product:'skillpassport'},action:'facilitator.transcribe',actionVersion:'1',mode:'response',
+    input:{sessionId:crypto.randomUUID(),prompt:{id:'skillpassport.facilitator.transcribe',version:'1',system:'Transcribe authorized audio.'},message:'Transcribe.',media:{kind:'transcribe',audio:btoa('test audio'),mimeType:'audio/webm'}}});
+  const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(serializeCoreIdentity(request))))].map(v=>v.toString(16).padStart(2,'0')).join('');
+  request.executionAssertion=await signAssertion(secret,{issuer:'skillpassport',audience:'ai-api',product:'skillpassport',userId:'u',action:'intelligentCore.facilitator.transcribe',
+    operationId:request.operationId,sessionId:request.input.sessionId,workerInputHash:hash,entitlements:['career_ai'],issuedAt:now,expiresAt:now+60000});
+  let calls=0;
+  const transport={complete:async()=>({text:'unused',usage:null}),stream:async function*(){yield {text:'unused'};}};
+  const deps={execStore:store,budgetStore:doBudgetStore(env.BUDGET_LEDGER.get(env.BUDGET_LEDGER.idFromName('media-runtime'))),rateStore:doRateStore(env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName('media-runtime'))),
+    nowMs:()=>now,newExecutionId:()=>crypto.randomUUID(),platforms:corePlatforms(secret),gatewayId:'offline-test-gateway',aiBinding:{run:async()=>{throw new Error('Native audio must not run');}},
+    openRouter:{accountId:'a'.repeat(32),apiKey:'offline-test-key',fetcher:async()=>{calls++;return Response.json({text:'Recorded question'},{headers:{'cf-aig-log-id':'offline-log','X-Generation-Id':'gen-offline'}});}},
+    billing:{admit:async()=>({settlement:'platform-funded' as const,operationRecordId:'funded:test',transport}),finish:async()=>({ok:true})}};
+  const first=await executeCore(deps,JSON.parse(JSON.stringify(request)));
+  expect(first).toMatchObject({text:'Recorded question'});expect(await executeCore(deps,request)).toEqual(first);expect(calls).toBe(1);
+  const rows=await store.listUndelivered(20);
+  const events=await Promise.all(rows.map(async row=>JSON.parse((await store.getOutbox(row.id))!.event)));
+  expect(events.filter(event=>event.kind==='platform-invocation')).toHaveLength(3);
 });

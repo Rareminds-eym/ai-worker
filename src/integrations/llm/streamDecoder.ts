@@ -1,6 +1,7 @@
 import type { ModelUsage } from "@/integrations/llm/client.js";
 
 export interface DecodedChunk {
+  finishReason?: string;
   text?: string;
   done: boolean;
   usage: ModelUsage | null;
@@ -31,7 +32,7 @@ export class SseDecoder {
       }
       try {
         const json = JSON.parse(payload) as {
-          choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+          choices?: Array<{ delta?: { content?: string }; message?: { content?: string }; finish_reason?: string }>;
           usage?: { prompt_tokens?: number; completion_tokens?: number };
         };
         const text = json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.message?.content ?? "";
@@ -42,8 +43,9 @@ export class SseDecoder {
                 outputTokens: json.usage.completion_tokens ?? null,
               }
             : null;
-        if (!text && usage == null) continue;
-        out.push({ text: text || undefined, done: false, usage });
+        const finishReason = json.choices?.[0]?.finish_reason;
+        if (!text && usage == null && !finishReason) continue;
+        out.push({ text: text || undefined, done: false, usage, ...(finishReason ? { finishReason } : {}) });
       } catch {
         // Malformed line: skip, keep framing intact.
       }

@@ -10,6 +10,7 @@ export interface UsageMessage {
 }
 
 export interface ConsumerDeps {
+  gateway?: { ai: WorkersAiBinding; gatewayId?: string; openRouterApiKey?: string };
   execStore: IExecutionStore;
   nowMs: () => number;
   /**
@@ -98,6 +99,28 @@ export async function handleUsageBatch(
       throw new WorkerError("INVALID_INPUT", "Usage message references unknown outbox row");
     }
     const creditEvent = parseCreditEvent(row.event);
+    const trace = JSON.parse(row.event) as Record<string, unknown>;
+    if (trace.kind === 'platform-invocation') {
+      if (trace.stage === 'outcome' && typeof trace.invocationId === 'string' && typeof trace.model === 'string') {
+        const resolution = deps.gateway ? await resolveGatewayCost(deps.gateway.ai, deps.gateway.gatewayId,
+          { invocationId: trace.invocationId, model: trace.model,
+            ...(trace.provider === 'openrouter' ? { provider: 'openrouter' as const,
+              providerRequestId: typeof trace.providerRequestId === 'string' ? trace.providerRequestId : undefined } : {}) },
+          typeof trace.logCandidate === 'string' ? trace.logCandidate : null,
+          { timeoutMs: 10000, openRouterApiKey: deps.gateway.openRouterApiKey }) : { state: 'not-found' as const };
+        if (resolution.state === 'not-found' && deps.nowMs() - Number(trace.recordedAt) < 86400000) {
+          message.retry?.();
+          continue; // Durable outbox/reconciliation owns pending evidence, never substitute zero.
+        }
+        await deps.execStore.putPlan(`trace-cost:${trace.invocationId}`, parsed.executionId,
+          JSON.stringify(resolution), String(trace.action), String(trace.invocationId), deps.nowMs());
+        console.log(JSON.stringify({ kind: 'platform-invocation-cost', executionId: parsed.executionId,
+          invocationId: trace.invocationId, resolution }));
+      }
+      await deps.execStore.markDelivered(parsed.outboxId);
+      message.ack();
+      continue;
+    }
     if (!creditEvent) {
       // The terminal outbox must also recover wallet finalization when there
       // were no invocation events (or all of them settled before a crash).

@@ -30,7 +30,7 @@ Prompts for migrated SkillPassport keywords, tutoring, materials and video gener
 
 The independent embedding Worker is unchanged. The unused embedding wrapper and binding in this Worker were removed.
 
-Provider model IDs are defined only in `src/config/models.ts` as `MODELS.reasoning_primary` and `MODELS.reasoning_secondary`. Action policies reference these capability constants in execution order. Transport and usage records retain the resolved provider ID for invocation and accurate accounting.
+Provider model IDs are defined only in `src/config/models.ts` as capability constants, including `MODELS.instruction_primary` for existing OpenRouter teaching operations. Action policies reference these constants in execution order. Transport and usage records retain the resolved provider ID for invocation and accurate accounting. OpenRouter requests go through Cloudflare AI Gateway; native models continue through Workers AI.
 
 Internal source imports use `@/` mapped to `src/` in TypeScript and both Vitest configurations. Wrangler resolves the same alias through `tsconfig.json`. Relative imports between test fixtures remain local to the tests.
 
@@ -47,3 +47,13 @@ npm run test:runtime
 Runtime tests use the local ledger-only Wrangler configuration and fake inference; they do not invoke paid models. Production model quality, workload performance and deployment state require separate authorized evidence.
 
 See [generic orchestration](docs/intelligent-core-orchestration.md) and the workspace [legacy audit and removal record](../docs/plans/ai-worker-legacy-audit-2026-12-08.md). Historical persona architecture plans do not describe the current runtime.
+
+## Facilitator text and recorded voice
+
+The existing `intelligentCore(core/1)` method accepts a signed optional media input for registered response-mode speech actions. `facilitator.transcribe` uses Whisper Large V3 Turbo; `facilitator.speak` uses Aura-2 English with the server-selected Luna voice and MP3 output. Audio is bounded to 8 MiB input / 24 MiB output; speech text is bounded to 4000 characters per part and the provider deadline is 60 seconds. Speech audio is not persisted in SQLite. A repeated speech operation returns an execution pointer, not another provider call. Transcription responses can replay from the ledger. Media graph steps and media on ordinary text actions are rejected.
+
+Richer teaching actions use platform prompts through the same boundary. Signed generation hints can lower the registered output cap and choose a bounded temperature; they cannot choose a provider model. Provider-reported output-length stops remain incomplete Worker executions and are translated by the platform adapter to its existing bounded continuation behavior. Unknown stream failures do not trigger a second inference.
+
+Platform-funded calls require `AI_GATEWAY_ID` and emit content-free prepared/dispatched/outcome records into the existing execution outbox. Each outcome's verified cost evidence is stored under `trace-cost:<invocationId>` in the existing plans store, independent of Career wallets. Missing evidence remains pending for queue/cron recovery for up to 24 hours, then records an unresolved result; it is never silently priced at zero. Gateway payload retention is a separate account/deployment setting and must be reviewed before rollout; metadata logging alone does not suppress stored prompts/audio.
+
+Models: migrated rich Facilitator teaching actions preserve the pre-migration GPT-4o-mini model through OpenRouter and Cloudflare AI Gateway. Career, basic tutor/material/video, suggestions, orchestration and LTE retain GLM-4.7-Flash/Gemma 4. Voice uses the previous OpenRouter Whisper Turbo and HeyGen Voice Turbo free model through Gateway, with the nadine voice and PCM-to-WAV output. Aura and native Workers AI transcription are no longer selected. Real model quality, supported media formats/languages, live RPC payload limits and Gateway cost availability require an authorized live evaluation. Facilitator remains platform-funded. Resource/document extraction and saved-assessment provider paths have their own preservation requirements and remain a subsequent migration slice. See [OpenRouter Gateway implementation](docs/openrouter-gateway.md).

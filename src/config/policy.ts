@@ -9,7 +9,18 @@ export interface ActionPolicy {
 function policy(tokens: number, budget: number, temperature: number, rate = 30, timeout = 60000): ActionPolicy {
   return { models: [MODELS.reasoning_primary, MODELS.reasoning_secondary], maxOutputTokens: tokens, budgetCapTokens: budget, temperature, rateLimitPerMin: rate, timeoutMs: timeout };
 }
+function instruction(tokens: number, budget: number, temperature: number, rate = 30, timeout = 60000): ActionPolicy {
+  return { ...policy(tokens, budget, temperature, rate, timeout), models: [MODELS.instruction_primary] };
+}
 export const POLICY = {
+  'facilitator.chat': instruction(2400, 24000, 0.7),
+  'facilitator.voice_chat': instruction(1600, 16000, 0.7),
+  'facilitator.select_mode': instruction(100, 8000, 0, 30, 3500),
+  'facilitator.compress_evidence': instruction(2200, 48000, 0),
+  'facilitator.worksheet': instruction(8000, 48000, 0.7, 10, 120000),
+  'facilitator.lesson_plan': instruction(5000, 48000, 0.7, 10, 120000),
+  'facilitator.material_outline': instruction(800, 32000, 0.7, 10, 120000),
+  'facilitator.title': instruction(60, 8000, 0.5),
   'career.chat': policy(500, 4000, 0.7, 5),
   'career.keywords': policy(500, 2000, 0.3, 60),
   'facilitator.suggestions': policy(500, 3000, 0.7),

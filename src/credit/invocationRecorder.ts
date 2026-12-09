@@ -15,6 +15,8 @@ export interface CreditOperationRef {
 }
 
 export interface CreditInvocationOutcome {
+  provider?: 'openrouter';
+  providerRequestId?: string;
   invocationId: string;
   model: string;
   /** True once the provider call was actually issued. */

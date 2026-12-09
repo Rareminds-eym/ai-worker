@@ -214,3 +214,10 @@ describe("partial-stream failure is never followed by another model", () => {
     expect(seen).toEqual(["visible"]);
   });
 });
+
+it('does not report a token-truncated provider stream as successful completion', async () => {
+  const transport = cloudflareTransport({ ai: bindingFake(async () => sseStream([
+    JSON.stringify({choices:[{delta:{content:'unfinished equation'},finish_reason:'length'}]}), '[DONE]'
+  ])) });
+  await expect(collect(transport)).rejects.toMatchObject({code:'PARTIAL_MODEL_OUTPUT',message:'MODEL_OUTPUT_LIMIT'});
+});

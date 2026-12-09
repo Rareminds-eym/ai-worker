@@ -1,3 +1,4 @@
+import { MODELS } from '@/config/models.js';
 import { POLICY, modelPolicy } from "@/config/policy.js";
 import type { CorePlatform } from "@/core/registry.js";
 import { z } from "zod";
@@ -43,6 +44,19 @@ export function corePlatforms(secret: string, lteSecret = ""): CorePlatform[] {
       featureKey: 'career_ai', promptId: `skillpassport.${key}`, promptVersion: '1', billingProfile: 'platform_funded',
       maxInputChars: 200000, tokenBudget: value.budgetCapTokens, rateLimitPerMinute: value.rateLimitPerMin, model: modelPolicy(value) });
   }
+  for (const key of ['facilitator.chat', 'facilitator.voice_chat', 'facilitator.select_mode', 'facilitator.compress_evidence',
+    'facilitator.worksheet', 'facilitator.lesson_plan', 'facilitator.material_outline', 'facilitator.title'] as const) {
+    const value = POLICY[key];
+    actions.push({ action: key, version: '1', mode: ['facilitator.chat', 'facilitator.voice_chat', 'facilitator.worksheet', 'facilitator.lesson_plan'].includes(key) ? 'stream' : 'response',
+      featureKey: 'career_ai', promptId: `skillpassport.${key}`, promptVersion: '1', billingProfile: 'platform_funded',
+      maxInputChars: 200000, tokenBudget: value.budgetCapTokens, rateLimitPerMinute: value.rateLimitPerMin, model: modelPolicy(value) });
+  }
+  for (const kind of ['transcribe', 'speak'] as const) {
+    actions.push({ action: `facilitator.${kind}`, media: kind, version: '1', mode: 'response', featureKey: 'career_ai',
+      promptId: `skillpassport.facilitator.${kind}`, promptVersion: '1', billingProfile: 'platform_funded',
+      maxInputChars: 1000, tokenBudget: 1, rateLimitPerMinute: 10,
+      model: { models: [kind === 'transcribe' ? MODELS.speech_to_text_primary : MODELS.text_to_speech_primary], maxTokens: 1, temperature: 0, timeoutMs: 60000 } });
+  }
   const evaluation = POLICY['artifact.evaluate'];
   const platforms: CorePlatform[] = [{ id: "skillpassport", issuer: "skillpassport", assertionSecret: secret, actions }];
   platforms.push({ id: 'lte', issuer: 'lte', assertionSecret: lteSecret, actions: [{
@@ -52,5 +66,10 @@ export function corePlatforms(secret: string, lteSecret = ""): CorePlatform[] {
     model: modelPolicy(evaluation),
     output: { id: 'artifact-evaluation/1', parse: value => ArtifactEvaluationOutputSchema.parse(value) },
   }] });
+  for (const platform of platforms) {
+    for (const action of platform.actions) {
+      if (action.billingProfile === 'platform_funded') action.requiresGateway = true;
+    }
+  }
   return platforms;
 }

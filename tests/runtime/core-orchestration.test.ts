@@ -48,7 +48,7 @@ describe('generic orchestration runtime', () => {
     const receipt = { operationRecordId: 'funded:recovery', settlement: 'platform-funded' as const, transport };
     const deps = { execStore: store, budgetStore: doBudgetStore(env.BUDGET_LEDGER.get(env.BUDGET_LEDGER.idFromName('graph-recovery'))),
       rateStore: doRateStore(env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName('graph-recovery'))),
-      platforms: corePlatforms(secret), nowMs: () => now, newExecutionId: () => crypto.randomUUID(),
+      gatewayId: 'offline-test-gateway', platforms: corePlatforms(secret), nowMs: () => now, newExecutionId: () => crypto.randomUUID(),
       billing: { admit: async () => { admissions++; return receipt; }, resume: async () => receipt, finish: async () => ({ ok: true }) } };
     const pending = await executeCore(deps, request) as { executionId: string; duplicate: boolean };
     expect(pending.duplicate).toBe(true);

@@ -13,8 +13,12 @@ import { GraphPendingError, validateCoreGraph, runCoreGraph, readGraphRecord, sa
 import { resolveCoreAction } from "@/core/registry.js";
 import type { CorePlatform } from "@/core/registry.js";
 import type { CoreBilling, CoreBillingAdmission } from "@/core/billing.js";
+import { executeMedia } from '@/core/media.js';
 
 export interface CoreDeps extends Pick<ExecutionDeps, "execStore" | "budgetStore" | "rateStore" | "newExecutionId" | "nowMs">, Pick<FinalizeDeps, "sendUsage"> {
+  aiBinding?: ExecutionDeps['aiBinding'];
+  openRouter?: ExecutionDeps['openRouter'];
+  gatewayId?: string;
   platforms: readonly CorePlatform[];
   billing: CoreBilling;
 }
@@ -24,7 +28,10 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
   const parsed = CoreRequestSchema.safeParse(body);
   if (!parsed.success) throw new WorkerError("INVALID_INPUT", "Invalid Intelligent Core request");
   const request = parsed.data;
-  const { platform, action } = resolveCoreAction(deps.platforms, request);
+  const { platform, action: registered } = resolveCoreAction(deps.platforms, request);
+  const action = { ...registered, model: { ...registered.model,
+    maxTokens: request.input.generation?.maxOutputTokens ?? registered.model.maxTokens,
+    temperature: request.input.generation?.temperature ?? registered.model.temperature } };
   const claims = await verifyAssertion(platform.assertionSecret, request.executionAssertion, { audience: "ai-api", nowMs: deps.nowMs() });
   const expectedAction = `intelligentCore.${action.action}`;
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(serializeCoreIdentity(request)));
@@ -39,6 +46,7 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
     throw new WorkerError("FEATURE_ACCESS_DENIED", "Required feature access is missing");
   }
   const messages = composeCoreMessages(request.input, deps.nowMs());
+  if (action.requiresGateway && !deps.gatewayId) throw new WorkerError('DEPENDENCY_UNAVAILABLE', 'AI Gateway is required for this action');
   const graph = request.input.orchestration
     ? validateCoreGraph(deps.platforms, request, action, claims.entitlements, deps.nowMs()) : undefined;
   if (graph && (!deps.execStore.claimGraphLease || !deps.execStore.releaseGraphLease || !deps.billing.resume)) {
@@ -92,7 +100,7 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
     await deps.execStore.putPlan(operationKey, executionId, manifest,
       action.action, inputHash, deps.nowMs());
     if (resuming) {
-      const ready = await readGraphRecord(deps.execStore, executionId, 'ready') as { settlement: CoreBillingAdmission['settlement']; operationRecordId: string; deadline: number } | null;
+      const ready = await readGraphRecord(deps.execStore, executionId, 'ready') as { settlement: CoreBillingAdmission['settlement']; operationRecordId: string; traceContext?: CoreBillingAdmission['traceContext']; deadline: number } | null;
       if (!ready) throw new GraphPendingError('Admission acknowledgement requires reconciliation');
       billing = await deps.billing.resume!(ready);
     } else {
@@ -101,7 +109,7 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
         action: expectedAction, payloadHash: inputHash });
       if (!await deps.budgetStore.reserve(executionId, action.tokenBudget, action.tokenBudget)) throw new WorkerError("BUDGET_EXCEEDED", "Budget reservation rejected");
       if (graph) await saveGraphRecord(deps.execStore, executionId, 'ready', {
-        settlement: billing.settlement, operationRecordId: billing.operationRecordId,
+        settlement: billing.settlement, operationRecordId: billing.operationRecordId, traceContext: billing.traceContext,
         deadline: deps.nowMs() + action.orchestration!.maxDurationMs,
       }, deps.nowMs());
     }
@@ -130,6 +138,19 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
         return result;
       } finally { clearInterval(heartbeat); await renewal; }
     }
+    if (action.media) {
+      started = true;
+      meter.record({ inputTokens: null, outputTokens: null });
+      const output = await executeMedia(deps, request, action, executionId);
+      if ((await deps.execStore.getExecution(executionId))?.state !== 'running') throw new WorkerError('INVALID_INPUT', 'Execution is no longer running');
+      if (output instanceof Response) {
+        await finish('completed'); // Audio bytes are not persisted in the execution ledger.
+        return output;
+      }
+      const result: CoreOutput = { executionId, text: output, model: action.model.models[0] };
+      await finish('completed', JSON.stringify(result));
+      return result;
+    }
     if (request.mode === "stream") {
       if (action.output) throw new WorkerError("INVALID_INPUT", "Structured output requires response mode");
       const streamBilling = billing;
@@ -144,8 +165,9 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
             if (chunk.text) yield { type: "delta", sequence: sequence++, text: chunk.text };
           }
           yield { type: "completed", executionId, outcome: "answered" };
-        } catch {
-          yield { type: "failed", error: { code: "DEPENDENCY_UNAVAILABLE", message: "AI execution failed; check execution status before retrying", requestId: request.requestId, retryable: false } };
+        } catch (error) {
+          const limited = error instanceof WorkerError && error.code === 'PARTIAL_MODEL_OUTPUT' && error.message === 'MODEL_OUTPUT_LIMIT';
+          yield { type: "failed", error: { code: limited ? 'PARTIAL_MODEL_OUTPUT' : "DEPENDENCY_UNAVAILABLE", message: limited ? 'MODEL_OUTPUT_LIMIT' : "AI execution failed; check execution status before retrying", requestId: request.requestId, retryable: false } };
         }
       }
       return toSseResponse(streamAdmittedTask({ execStore: deps.execStore, executionId, requestId: request.requestId }, events()), terminal => finish(terminal.outcome).then(() => undefined));
@@ -180,7 +202,7 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
       throw new WorkerError("IDEMPOTENCY_CONFLICT", "Operation identity is already bound to another request");
     }
     const execution = await deps.execStore.getExecution(record.executionId);
-    if (request.mode === "response" && execution?.state === "completed" && execution.result) {
+    if (action.media !== 'speak' && request.mode === "response" && execution?.state === "completed" && execution.result) {
       return CoreOutputSchema.parse(JSON.parse(execution.result));
     }
     return { executionId: record.executionId, duplicate: true };
