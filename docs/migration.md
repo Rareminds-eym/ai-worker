@@ -1,3 +1,5 @@
+> Historical record: superseded by the user-approved generic core architecture. See [the 2026-12-08 audit](../../docs/plans/ai-worker-legacy-audit-2026-12-08.md). Persona methods and Worker-owned product prompt packs described below have been retired.
+
 # Migration record — Career Chat vertical slice (v1)
 
 Status: **implemented + locally verified**. Not staged, not activated, no callers flipped.

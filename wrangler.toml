@@ -20,7 +20,7 @@ crons = ["*/15 * * * *"]
 ENVIRONMENT = "local"
 ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:8788,http://localhost:8789,http://127.0.0.1:5173,http://127.0.0.1:8788,http://127.0.0.1:8789"
 
-# Workers AI binding for text generation (GLM default, Nemotron fallback).
+# Workers AI binding; model capabilities are configured in src/config/models.ts.
 # Gateway routing comes from the AI_GATEWAY_ID secret/var (see .dev.vars.example).
 [ai]
 binding = "AI"
@@ -36,11 +36,6 @@ class_name = "BudgetLedger"
 [[durable_objects.bindings]]
 name = "RATE_LIMITER"
 class_name = "RateLimiter"
-
-[[services]]
-binding = "EMBEDDING_SERVICE"
-service = "embedding-api"
-entrypoint = "EmbeddingService"
 
 # SSO credit wallet (sso-api) for the Career AI 30-credit gate.
 # Local dev: run the sso-worker alongside (`wrangler dev`, port 8787).
@@ -67,5 +62,4 @@ max_retries = 5
 dead_letter_queue = "ai-usage-dlq"
 
 # Secrets (never committed; local values go in .dev.vars, never real credentials):
-#   OPENROUTER_API_KEY - provider credential, worker-owned after cutover
 #   AI_ASSERT_SECRET   - HMAC for Pages→Worker assertions

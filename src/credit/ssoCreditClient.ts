@@ -1,4 +1,4 @@
-import { WorkerError } from "../gateway/errors.js";
+import { WorkerError } from "@/gateway/errors.js";
 
 /**
  * Structural SSO_SERVICE binding surface for the Career AI credit wallet.

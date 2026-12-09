@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { handleUsageBatch } from "../src/observability/usageConsumer.js";
+import { handleUsageBatch } from "@/observability/usageConsumer.js";
 import { fakeStores } from "./fakes.js";
 
 describe("usage consumer", () => {

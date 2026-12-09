@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { Env } from "../env.js";
+import type { Env } from "@/env.js";
 
 /**
  * Durable execution record + idempotency + usage outbox.
@@ -33,6 +33,9 @@ export class ExecutionLedger extends DurableObject<Env> {
           manifest_version TEXT NOT NULL, feature TEXT NOT NULL,
           input_revision TEXT NOT NULL, created_at INTEGER NOT NULL
         )`);
+        sql.exec(`CREATE TABLE IF NOT EXISTS core_graph_leases (
+          execution_id TEXT PRIMARY KEY, runner_id TEXT NOT NULL, expires_at INTEGER NOT NULL
+        )`);
         // Credit invocation ledger (30-credit plan): one row per actual
         // AI.run dispatched under a credit operation. prepared →
         // dispatched → outcome-recorded. Rows never delete: the queue
@@ -55,6 +58,7 @@ export class ExecutionLedger extends DurableObject<Env> {
         if (!execCols.has("user_id")) sql.exec(`ALTER TABLE executions ADD COLUMN user_id TEXT NOT NULL DEFAULT ''`);
         if (!execCols.has("product")) sql.exec(`ALTER TABLE executions ADD COLUMN product TEXT NOT NULL DEFAULT ''`);
         if (!execCols.has("action")) sql.exec(`ALTER TABLE executions ADD COLUMN action TEXT NOT NULL DEFAULT ''`);
+        if (!execCols.has("tenant_id")) sql.exec(`ALTER TABLE executions ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''`);
         const idemCols = new Set(
           sql.exec<{ name: string }>(`PRAGMA table_info(idempotency)`).toArray().map((c) => c.name),
         );
@@ -69,9 +73,23 @@ export class ExecutionLedger extends DurableObject<Env> {
     return this.ready;
   }
 
+  async claimGraphLease(executionId: string, runnerId: string, now: number, until: number): Promise<boolean> {
+    if (until <= now || until - now > 600000) return false;
+    const sql = await this.storage();
+    return sql.exec(`INSERT INTO core_graph_leases (execution_id, runner_id, expires_at)
+      SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM executions WHERE id = ? AND state = 'running')
+      ON CONFLICT(execution_id) DO UPDATE SET runner_id = excluded.runner_id, expires_at = excluded.expires_at
+      WHERE core_graph_leases.expires_at <= ? OR core_graph_leases.runner_id = ?`, executionId, runnerId, until, executionId, now, runnerId).rowsWritten > 0;
+  }
+
+  async releaseGraphLease(executionId: string, runnerId: string): Promise<void> {
+    (await this.storage()).exec('DELETE FROM core_graph_leases WHERE execution_id = ? AND runner_id = ?', executionId, runnerId);
+  }
+
   async getExecution(
     id: string,
   ): Promise<{
+    tenantId?: string;
     id: string;
     state: string;
     result: string | null;
@@ -89,8 +107,9 @@ export class ExecutionLedger extends DurableObject<Env> {
         user_id: string;
         product: string;
         action: string;
+        tenant_id: string;
       }>(
-        "SELECT id, state, result, updated_at, user_id, product, action FROM executions WHERE id = ?",
+        "SELECT id, state, result, updated_at, user_id, product, action, tenant_id FROM executions WHERE id = ?",
         id,
       )
       .toArray()[0];
@@ -103,22 +122,24 @@ export class ExecutionLedger extends DurableObject<Env> {
       userId: row.user_id,
       product: row.product,
       action: row.action,
+      ...(row.tenant_id ? { tenantId: row.tenant_id } : {}),
     };
   }
 
   async createExecution(
     id: string,
     now: number,
-    owner: { userId: string; product: string; action: string } = { userId: "", product: "", action: "" },
+    owner: { userId: string; product: string; action: string; tenantId?: string } = { userId: "", product: "", action: "" },
   ): Promise<void> {
     (await this.storage()).exec(
-      "INSERT OR IGNORE INTO executions (id, state, result, created_at, updated_at, user_id, product, action) VALUES (?, 'running', NULL, ?, ?, ?, ?, ?)",
+      "INSERT OR IGNORE INTO executions (id, state, result, created_at, updated_at, user_id, product, action, tenant_id) VALUES (?, 'running', NULL, ?, ?, ?, ?, ?, ?)",
       id,
       now,
       now,
       owner.userId,
       owner.product,
       owner.action,
+      owner.tenantId ?? "",
     );
   }
 

@@ -1,5 +1,5 @@
-import { WorkerError } from "../gateway/errors.js";
-import type { GatewayLogEntry, WorkersAiBinding } from "../integrations/llm/cloudflareAdapter.js";
+import { WorkerError } from "@/gateway/errors.js";
+import type { GatewayLogEntry, WorkersAiBinding } from "@/integrations/llm/cloudflareAdapter.js";
 
 export type CostResolution =
   | { state: "resolved"; logId: string; cost: string }

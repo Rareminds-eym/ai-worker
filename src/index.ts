@@ -1,13 +1,14 @@
-import { AiService } from "./entrypoint.js";
-import type { Env } from "./env.js";
-export { ExecutionLedger } from "./state/ExecutionLedger.js";
-export { BudgetLedger } from "./state/BudgetLedger.js";
-export { RateLimiter } from "./state/RateLimiter.js";
-import { getCorsHeaders, handleError, jsonError, jsonOk } from "./gateway/response.js";
-import { handleUsageBatch } from "./observability/usageConsumer.js";
-import { reconcile } from "./services/reconciliation.js";
-import { doExecutionStore } from "./services/stores.js";
-import { timeboxedSso } from "./credit/ssoCreditClient.js";
+import { AiService, dispatchIntelligentCore } from "@/entrypoint.js";
+import { handleCoreHttp } from "@/core/http.js";
+import type { Env } from "@/env.js";
+export { ExecutionLedger } from "@/state/ExecutionLedger.js";
+export { BudgetLedger } from "@/state/BudgetLedger.js";
+export { RateLimiter } from "@/state/RateLimiter.js";
+import { getCorsHeaders, handleError, jsonError, jsonOk } from "@/gateway/response.js";
+import { handleUsageBatch } from "@/observability/usageConsumer.js";
+import { reconcile } from "@/services/reconciliation.js";
+import { doExecutionStore } from "@/services/stores.js";
+import { timeboxedSso } from "@/credit/ssoCreditClient.js";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -16,6 +17,9 @@ export default {
         return new Response(null, { status: 204, headers: getCorsHeaders(request, env) });
       }
       const url = new URL(request.url);
+      if (request.method === "POST" && url.pathname === "/v1/ai/execute") {
+        return handleCoreHttp(request, input => dispatchIntelligentCore(env, input));
+      }
       if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
         return jsonOk(request, env, { service: "ai-api", status: "ok" });
       }

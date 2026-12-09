@@ -1,0 +1,56 @@
+import { POLICY, modelPolicy } from "@/config/policy.js";
+import type { CorePlatform } from "@/core/registry.js";
+import { z } from "zod";
+import { ArtifactEvaluationOutputSchema } from "@rareminds-eym/ai-protocol";
+
+/** Explicit initial registration; new platforms supply their own policies/adapters. */
+export function corePlatforms(secret: string, lteSecret = ""): CorePlatform[] {
+  const policy = POLICY["career.chat"]!;
+  const actions: CorePlatform['actions'][number][] = [];
+  actions.push({
+    action: "career.chat", version: "1", mode: "stream", featureKey: "career_ai",
+    promptId: "skillpassport.career", promptVersion: "1", billingProfile: "career_ai",
+    maxInputChars: 116000,
+    tokenBudget: policy.budgetCapTokens, rateLimitPerMinute: policy.rateLimitPerMin,
+    model: { models: policy.models, maxTokens: policy.maxOutputTokens, temperature: policy.temperature, timeoutMs: policy.timeoutMs },
+  });
+  {
+    const model = POLICY['facilitator.suggestions']!;
+    actions.push({ action: 'facilitator.suggestions', version: '1', mode: 'response', featureKey: 'career_ai',
+      promptId: 'skillpassport.facilitator.suggestions', promptVersion: '1', billingProfile: 'platform_funded',
+      tokenBudget: model.budgetCapTokens, rateLimitPerMinute: model.rateLimitPerMin,
+      model: { models: model.models, maxTokens: model.maxOutputTokens, temperature: model.temperature, timeoutMs: model.timeoutMs },
+      output: { id: 'suggestions/1', parse: value => z.array(z.string().trim().min(1).max(2000)).min(3).max(5).parse(value) },
+    });
+  }
+  {
+    const model = POLICY['core.orchestration']!;
+    const shared = { version: '1', mode: 'response' as const, featureKey: 'career_ai',
+      promptVersion: '1', billingProfile: 'platform_funded', tokenBudget: model.budgetCapTokens,
+      rateLimitPerMinute: model.rateLimitPerMin,
+      model: { models: model.models, maxTokens: model.maxOutputTokens, temperature: model.temperature, timeoutMs: model.timeoutMs },
+    };
+    actions.push({ ...shared, action: 'assist.reason', promptId: 'skillpassport.assist.step', maxInputChars: 8000 });
+    actions.push({ ...shared, action: 'orchestration.assist', promptId: 'skillpassport.assist.synthesis', maxInputChars: 8000,
+      orchestration: { allowedActions: ['assist.reason'], maxSteps: 2, maxDurationMs: 240000, maxStepOutputChars: 640 },
+    });
+  }
+  for (const key of ['career.keywords', 'tutor.chat.opening', 'tutor.chat.exploring', 'tutor.chat.deep_dive',
+    'material.generate.opening', 'material.generate.exploring', 'material.generate.deep_dive', 'material.outline', 'material.final',
+    'video.summary', 'video.quotes', 'video.quiz', 'video.flashcards'] as const) {
+    const value = POLICY[key];
+    actions.push({ action: key, version: '1', mode: key.startsWith('tutor.') || key.startsWith('material.') && key !== 'material.outline' ? 'stream' : 'response',
+      featureKey: 'career_ai', promptId: `skillpassport.${key}`, promptVersion: '1', billingProfile: 'platform_funded',
+      maxInputChars: 200000, tokenBudget: value.budgetCapTokens, rateLimitPerMinute: value.rateLimitPerMin, model: modelPolicy(value) });
+  }
+  const evaluation = POLICY['artifact.evaluate'];
+  const platforms: CorePlatform[] = [{ id: "skillpassport", issuer: "skillpassport", assertionSecret: secret, actions }];
+  platforms.push({ id: 'lte', issuer: 'lte', assertionSecret: lteSecret, actions: [{
+    action: 'artifact.evaluate', version: '1', mode: 'response', featureKey: 'artifact.evaluate',
+    promptId: 'lte.artifact.evaluation', promptVersion: '1', billingProfile: 'platform_funded',
+    tokenBudget: evaluation.budgetCapTokens, rateLimitPerMinute: evaluation.rateLimitPerMin, maxInputChars: 174000,
+    model: modelPolicy(evaluation),
+    output: { id: 'artifact-evaluation/1', parse: value => ArtifactEvaluationOutputSchema.parse(value) },
+  }] });
+  return platforms;
+}

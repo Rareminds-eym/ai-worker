@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { signAssertion, verifyAssertion } from "../src/security/executionAuth.js";
-import { WorkerError } from "../src/gateway/errors.js";
+import { signAssertion, verifyAssertion } from "@/security/executionAuth.js";
+import { WorkerError } from "@/gateway/errors.js";
 
 const SECRET = "test-secret-min-32-chars-long-000";
 const OTHER = "other-secret-min-32-chars-long-00";
@@ -8,7 +8,7 @@ const OTHER = "other-secret-min-32-chars-long-00";
 const base = {
   issuer: "skillpassport",
   audience: "ai-api",
-  action: "careerTalentStrategist.chat",
+  action: "intelligentCore.career.chat",
   userId: "u-1",
   product: "skillpassport",
   entitlements: ["career_ai"],

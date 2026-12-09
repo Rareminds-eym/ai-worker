@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { Env } from "../env.js";
+import type { Env } from "@/env.js";
 
 /**
  * Durable sliding-window rate limiter. One row per hit; expired rows are

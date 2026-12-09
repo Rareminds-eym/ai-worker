@@ -1,8 +1,8 @@
-import type { ChatMessage, ModelPolicy, ModelTransport, ModelUsage, StreamChunk } from "./client.js";
-import { isRetryable, withRetry, normalizeBindingError } from "./retryPolicy.js";
-import { SseDecoder } from "./streamDecoder.js";
-import { WorkerError } from "../../gateway/errors.js";
-import type { CreditAttemptRecorder } from "../../credit/invocationRecorder.js";
+import type { ChatMessage, ModelPolicy, ModelTransport, ModelUsage, StreamChunk } from "@/integrations/llm/client.js";
+import { isRetryable, withRetry, normalizeBindingError } from "@/integrations/llm/retryPolicy.js";
+import { SseDecoder } from "@/integrations/llm/streamDecoder.js";
+import { WorkerError } from "@/gateway/errors.js";
+import type { CreditAttemptRecorder } from "@/credit/invocationRecorder.js";
 
 /** Verified Gateway log shape used for cost settlement (30-credit plan). */
 export interface GatewayLogEntry {
@@ -107,8 +107,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Full-attempt deadline: one timer spans request, headers AND body/stream
- * consumption. The OpenRouter adapter cleared its timer at headers; this one
- * must not. Binding `run()` does not accept an AbortSignal in every runtime,
+ * consumption; the timer remains active after headers. Binding `run()` does
+ * not accept an AbortSignal in every runtime,
  * so the deadline is enforced as a timeout race: the caller observes
  * DOWNSTREAM_TIMEOUT, but upstream inference may continue server-side. If
  * binding cancellation proves unreliable, prefer the Cloudflare-only
@@ -225,7 +225,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
           throw failure;
         }
       },
-      { attempts: 3, baseMs: 500 },
+      { attempts: Math.max(1, Math.min(3, Math.floor(policy.transportAttempts ?? 3))), baseMs: 500 },
     );
   }
 

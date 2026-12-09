@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { chatWithFallback, streamWithFallback } from "../src/integrations/llm/runner.js";
-import { WorkerError } from "../src/gateway/errors.js";
+import { chatWithFallback, streamWithFallback } from "@/integrations/llm/runner.js";
+import { WorkerError } from "@/gateway/errors.js";
 import { fakeTransport } from "./fakes.js";
-import { CAREER_CHAT_SYSTEM, buildCareerChatMessages } from "../src/agents/career-talent-strategist/prompts/skillpassport/v1.js";
-import { INCLUSIVE_AI_STANDARD_V1 } from "../src/prompts/shared/inclusive.js";
 
 const policy = { models: ["m1", "m2"], maxTokens: 100, temperature: 0, timeoutMs: 1000 };
 const messages = [{ role: "user" as const, content: "hi" }];
@@ -13,7 +11,7 @@ const meter = () => {
     calls,
     record: ((a: unknown) => {
       calls.push(a);
-    }) as import("../src/integrations/llm/client.js").Meter["record"],
+    }) as import("@/integrations/llm/client.js").Meter["record"],
   };
 };
 
@@ -85,31 +83,5 @@ describe("model fallback runner", () => {
       // drain fully
     }
     expect(m.calls).toMatchObject([{ inputTokens: 10, outputTokens: 5 }]);
-  });
-});
-
-describe("prompt composition", () => {
-  it("composes the shared standard into agent prompts without secrets", () => {
-    const built = buildCareerChatMessages("hello");
-    expect(built[0]?.content).toContain(CAREER_CHAT_SYSTEM);
-    expect(built[0]?.content).toContain(INCLUSIVE_AI_STANDARD_V1);
-    expect(built[1]).toEqual({ role: "user", content: "hello" });
-    expect(JSON.stringify(built)).not.toMatch(/sk-or|Bearer|SECRET/i);
-  });
-
-  it("uses Pages-assembled context verbatim when provided, bare prompt otherwise", () => {
-    const withContext = buildCareerChatMessages("hi", {
-      system: "Pages system",
-      history: [{ role: "assistant", content: "prior" }],
-    });
-    expect(withContext).toEqual([
-      { role: "system", content: expect.stringContaining("Pages system") },
-      { role: "assistant", content: "prior" },
-      { role: "user", content: "hi" },
-    ]);
-    // Inclusive Standard still composed on the cutover path.
-    expect(withContext[0]?.content).toContain(INCLUSIVE_AI_STANDARD_V1);
-    const bare = buildCareerChatMessages("hi", {});
-    expect(bare[1]).toEqual({ role: "user", content: "hi" });
   });
 });

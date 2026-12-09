@@ -1,8 +1,8 @@
-import { WorkerError } from "../gateway/errors.js";
-import type { IExecutionStore } from "../services/stores.js";
-import { resolveGatewayCost, statusForOutcome } from "../credit/costResolver.js";
-import type { WorkersAiBinding } from "../integrations/llm/cloudflareAdapter.js";
-import type { SsoCreditBinding } from "../credit/ssoCreditClient.js";
+import { WorkerError } from "@/gateway/errors.js";
+import type { IExecutionStore } from "@/services/stores.js";
+import { resolveGatewayCost, statusForOutcome } from "@/credit/costResolver.js";
+import type { WorkersAiBinding } from "@/integrations/llm/cloudflareAdapter.js";
+import type { SsoCreditBinding } from "@/credit/ssoCreditClient.js";
 
 export interface UsageMessage {
   outboxId: number;
@@ -79,7 +79,7 @@ function alert(detail: string): void {
 }
 
 /**
- * Queue consumer: legacy aggregate usage persists exactly once per execution
+ * Queue consumer: execution aggregate usage persists exactly once per execution
  * (unchanged); credit invocation events resolve Gateway cost and settle
  * remotely exactly once, then attempt the SSO finish when the worker
  * execution is terminal. Transient failures retry without acknowledgement;
@@ -99,6 +99,20 @@ export async function handleUsageBatch(
     }
     const creditEvent = parseCreditEvent(row.event);
     if (!creditEvent) {
+      // The terminal outbox must also recover wallet finalization when there
+      // were no invocation events (or all of them settled before a crash).
+      const terminal = JSON.parse(row.event) as { creditOperationRecordId?: unknown; state?: unknown };
+      if (typeof terminal.creditOperationRecordId === "string") {
+        if (!deps.credit) throw new WorkerError("DEPENDENCY_UNAVAILABLE", "Credit settlement not wired");
+        const result = await deps.credit.sso.finishCareerOperation({
+          operationRecordId: terminal.creditOperationRecordId,
+          state: terminal.state === "completed" ? "completed" : "cancelled",
+        });
+        if (!result.ok) {
+          if (message.retry) { message.retry(); continue; }
+          throw new WorkerError("DEPENDENCY_UNAVAILABLE", "Credit operation finalization pending");
+        }
+      }
       await deps.execStore.recordUsage(parsed.executionId, row.event, deps.nowMs());
       await deps.execStore.markDelivered(parsed.outboxId);
       message.ack();

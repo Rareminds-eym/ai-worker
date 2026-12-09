@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { SseDecoder } from "../src/integrations/llm/streamDecoder.js";
-import { toProviderError, withRetry } from "../src/integrations/llm/retryPolicy.js";
-import { WorkerError } from "../src/gateway/errors.js";
+import { SseDecoder } from "@/integrations/llm/streamDecoder.js";
+import { toProviderError, withRetry } from "@/integrations/llm/retryPolicy.js";
+import { WorkerError } from "@/gateway/errors.js";
 
 describe("retry policy", () => {
   it("retries transient failures with a bound and stops on logic errors", async () => {

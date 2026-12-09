@@ -1,4 +1,4 @@
-import type { IBudgetStore, IExecutionStore } from "../services/stores.js";
+import type { IBudgetStore, IExecutionStore } from "@/services/stores.js";
 
 /** Meter collecting model attempts for one execution. Totals stay honest. */
 export interface UsageMeter {
@@ -126,6 +126,7 @@ export async function finalizeExecution(
         inputTokens: outcome.usage.inputTokens,
         outputTokens: outcome.usage.outputTokens,
         attempts: outcome.usage.attempts,
+        creditOperationRecordId: outcome.creditOperationRecordId,
         settledAt: now,
       }),
     );
@@ -164,6 +165,7 @@ export async function finalizeExecution(
           inputTokens: outcome.usage.inputTokens,
           outputTokens: outcome.usage.outputTokens,
           attempts: outcome.usage.attempts,
+          creditOperationRecordId: outcome.creditOperationRecordId,
           settledAt: now,
         }),
       );

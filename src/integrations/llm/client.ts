@@ -8,6 +8,8 @@ export interface ModelPolicy {
   maxTokens: number;
   temperature: number;
   timeoutMs: number;
+  /** Explicit transport attempts; graph execution uses one so all retries stay visible. */
+  transportAttempts?: number;
   /**
    * Model-internal thinking. Default false: all current actions are
    * instruction/JSON tasks where thinking burns the completion budget

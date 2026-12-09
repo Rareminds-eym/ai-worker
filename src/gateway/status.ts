@@ -1,7 +1,7 @@
 import { ExecutionStatusSchema } from "@rareminds-eym/ai-protocol";
 import type { ExecutionStatus } from "@rareminds-eym/ai-protocol";
-import { WorkerError } from "./errors.js";
-import type { IExecutionStore } from "../services/stores.js";
+import { WorkerError } from "@/gateway/errors.js";
+import type { IExecutionStore } from "@/services/stores.js";
 
 export interface StatusDeps {
   cancelCredit?: (executionId: string, userId: string) => Promise<void>;
@@ -10,16 +10,17 @@ export interface StatusDeps {
 }
 
 export interface StatusOwner {
+  tenantId?: string;
   userId: string;
   product: string;
 }
 
 function checkOwner(
-  rec: { userId: string; product: string },
+  rec: { userId: string; product: string; tenantId?: string },
   owner: StatusOwner,
   executionId: string,
 ): void {
-  if (rec.userId !== owner.userId || rec.product !== owner.product) {
+  if (rec.userId !== owner.userId || rec.product !== owner.product || rec.tenantId !== owner.tenantId) {
     throw new WorkerError("UNAUTHORIZED", `Not authorized for execution '${executionId}'`);
   }
 }

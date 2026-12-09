@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { cloudflareTransport } from "../src/integrations/llm/cloudflareAdapter.js";
-import type { WorkersAiBinding } from "../src/integrations/llm/cloudflareAdapter.js";
-import { createCreditRecorder } from "../src/credit/invocationRecorder.js";
-import type { CreditInvocationOutcome } from "../src/credit/invocationRecorder.js";
-import { dispatchCareerChat } from "../src/gateway/dispatch.js";
-import { signAssertion } from "../src/security/executionAuth.js";
+import { cloudflareTransport } from "@/integrations/llm/cloudflareAdapter.js";
+import type { WorkersAiBinding } from "@/integrations/llm/cloudflareAdapter.js";
+import { createCreditRecorder } from "@/credit/invocationRecorder.js";
+import type { CreditInvocationOutcome } from "@/credit/invocationRecorder.js";
 import { fakeCredit, fakeStores, fakeTransport } from "./fakes.js";
-import { WorkerError } from "../src/gateway/errors.js";
+import { WorkerError } from "@/gateway/errors.js";
 
 const POLICY = { models: ["m1"], maxTokens: 50, temperature: 0.5, timeoutMs: 5000 };
 const MSGS = [{ role: "user" as const, content: "hi" }];
@@ -226,81 +224,9 @@ describe("invocation recorder", () => {
   });
 });
 
-describe("credit-tracked chat dispatch", () => {
-  const SECRET = "dispatch-credit-secret-min-32!!";
-  const CONV = "123e4567-e89b-12d3-a456-426614174000";
-
-  it("rebuilds a tracked transport so plan and answer register invocations", async () => {
-    const stores = fakeStores();
-    const credit = fakeCredit();
-    const seen: Array<{ model: string; options: unknown }> = [];
-    const enc = new TextEncoder();
-    const plan = JSON.stringify({
-      kind: "delegate",
-      tasks: [{ id: "t1", agentId: "career-talent-strategist", feature: "chat", input: {} }],
-    });
-    const aiBinding = {
-      aiGatewayLogId: "log-d",
-      async run(model: string, inputs: Record<string, unknown>, options?: unknown) {
-        seen.push({ model, options });
-        if ((inputs as Record<string, unknown>)["stream"] === false) return { response: plan };
-        const lines = [
-          `data: ${JSON.stringify({ choices: [{ delta: { content: "Hello" } }] })}\n\n`,
-          "data: [DONE]\n\n",
-        ];
-        return new ReadableStream<Uint8Array>({
-          start(c) { for (const l of lines) c.enqueue(enc.encode(l)); c.close(); },
-        });
-      },
-    };
-    const deps = {
-      execStore: stores.exec,
-      budgetStore: stores.budget,
-      rateStore: stores.rate,
-      assertSecret: SECRET,
-      newExecutionId: () => "exec-1",
-      nowMs: () => 1000,
-      credit,
-      transport: fakeTransport([{ text: "unused" }]),
-      traceId: () => "trace-1",
-      aiBinding,
-      gatewayId: "gw",
-    };
-    const assertion = await signAssertion(SECRET, {
-      issuer: "skillpassport",
-      audience: "ai-api",
-      action: "careerTalentStrategist.chat",
-      userId: "u-1",
-      product: "skillpassport",
-      entitlements: ["career_ai"],
-      issuedAt: 999,
-      expiresAt: 10_000_000,
-    });
-    const res = await dispatchCareerChat(deps as never, {
-      contractVersion: "1",
-      requestId: "r-1",
-      operationId: "op-1",
-      executionAssertion: assertion,
-      actor: { actorId: "u-1", product: "skillpassport" },
-      feature: "chat",
-      input: { conversationId: CONV, message: "hi" },
-    });
-    expect(res).toBeInstanceOf(Response);
-    const text = await (res as Response).text();
-    expect(text).toContain("Hello");
-    expect(credit.calls.begin).toBe(1);
-    expect(credit.calls.register).toBeGreaterThanOrEqual(2);
-    const metas = seen.map((s) => (s.options as { gateway: Record<string, unknown> }).gateway);
-    expect(metas.length).toBeGreaterThanOrEqual(2);
-    for (const m of metas) {
-      expect(m).toMatchObject({ id: "gw", collectLog: true, metadata: { service: "ai-worker", session_id: CONV, operation_id: "op-1", execution_id: "exec-1" } });
-    }
-  });
-});
-
 describe("timeboxed SSO binding", () => {
   it("converts a hung wallet call into a fast denial", async () => {
-    const { timeboxedSso } = await import("../src/credit/ssoCreditClient.js");
+    const { timeboxedSso } = await import("@/credit/ssoCreditClient.js");
     const hanging = new Proxy({}, { get: () => async () => { await new Promise(() => undefined); } });
     const boxed = timeboxedSso(hanging as never, 50);
     await expect(boxed.beginCareerOperation({
@@ -310,7 +236,7 @@ describe("timeboxed SSO binding", () => {
   });
 
   it("passes through healthy calls untouched", async () => {
-    const { timeboxedSso } = await import("../src/credit/ssoCreditClient.js");
+    const { timeboxedSso } = await import("@/credit/ssoCreditClient.js");
     const inner = fakeCredit();
     const boxed = timeboxedSso(inner, 1000);
     const res = await boxed.beginCareerOperation({

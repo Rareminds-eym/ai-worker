@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { resolveGatewayCost, statusForOutcome } from "../src/credit/costResolver.js";
-import { createCreditRecorder } from "../src/credit/invocationRecorder.js";
+import { resolveGatewayCost, statusForOutcome } from "@/credit/costResolver.js";
+import { createCreditRecorder } from "@/credit/invocationRecorder.js";
 import { fakeCredit, fakeStores } from "./fakes.js";
 
 function fakeAi(log: unknown, opts: { hang?: boolean } = {}) {
@@ -81,7 +81,7 @@ describe("cost resolver", () => {
   });
 
   it("holds beyond-precision costs for waiver instead of zeroing", async () => {
-    const { toDecimalCost } = await import("../src/credit/costResolver.js");
+    const { toDecimalCost } = await import("@/credit/costResolver.js");
     expect(toDecimalCost(0.001)).toBe("0.001000000000");
     expect(toDecimalCost(0)).toBe("0.000000000000");
     expect(toDecimalCost(4.0596e-7)).toBe("0.000000405960");

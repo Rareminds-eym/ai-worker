@@ -1,4 +1,4 @@
-import type { ModelUsage } from "./client.js";
+import type { ModelUsage } from "@/integrations/llm/client.js";
 
 export interface DecodedChunk {
   text?: string;

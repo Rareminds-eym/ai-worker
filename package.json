@@ -2,7 +2,7 @@
   "name": "ai-worker",
   "version": "0.1.0",
   "private": true,
-  "description": "AI agent runtime (ai-api) for SkillPassport and LTE: versioned persona agents behind one internal gateway. See README.md (blueprint) and docs/plans/ai-worker-architecture-and-migration.md.",
+  "description": "Generic signed AI execution, bounded orchestration, provider transport and durable accounting for platform backends.",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",

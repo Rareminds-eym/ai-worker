@@ -1,4 +1,4 @@
-import type { IExecutionStore } from "./stores.js";
+import type { IExecutionStore } from "@/services/stores.js";
 
 export interface ReconcileDeps {
   execStore: IExecutionStore;

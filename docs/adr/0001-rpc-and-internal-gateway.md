@@ -1,3 +1,5 @@
+> Historical record: superseded by the user-approved generic core architecture. See [the 2026-12-08 audit](../../../docs/plans/ai-worker-legacy-audit-2026-12-08.md). Persona methods and Worker-owned product prompt packs described below have been retired.
+
 # ADR 0001 — RPC entrypoint with one internal execution gateway
 
 Status: accepted. Implemented (dormant — no callers flipped, zero spend).

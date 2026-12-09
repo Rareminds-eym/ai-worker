@@ -1,8 +1,8 @@
-import { WorkerError } from "../gateway/errors.js";
-import type { IExecutionStore } from "../services/stores.js";
-import type { SsoCreditBinding } from "./ssoCreditClient.js";
-import { resolveGatewayCost, statusForOutcome } from "./costResolver.js";
-import type { WorkersAiBinding } from "../integrations/llm/cloudflareAdapter.js";
+import { WorkerError } from "@/gateway/errors.js";
+import type { IExecutionStore } from "@/services/stores.js";
+import type { SsoCreditBinding } from "@/credit/ssoCreditClient.js";
+import { resolveGatewayCost, statusForOutcome } from "@/credit/costResolver.js";
+import type { WorkersAiBinding } from "@/integrations/llm/cloudflareAdapter.js";
 
 /** Durable credit operation identity, from admission's credit context. */
 export interface CreditOperationRef {

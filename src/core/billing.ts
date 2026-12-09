@@ -1,0 +1,19 @@
+import type { ModelTransport } from "@/integrations/llm/client.js";
+import type { CreditFallbackGate } from "@/integrations/llm/runner.js";
+
+/** Canonical wallet implementations are adapters, not platform branches in execution. */
+export interface CoreBillingAdmission {
+  settlement: "sso-credit" | "platform-funded";
+  operationRecordId: string;
+  transport: ModelTransport;
+  fallbackGate?: CreditFallbackGate;
+}
+export interface CoreBilling {
+  /** Rebuild transport for a durably admitted graph; must not admit a wallet again. */
+  resume?(receipt: { settlement: CoreBillingAdmission['settlement']; operationRecordId: string }): Promise<CoreBillingAdmission>;
+  admit(input: {
+    platform: string; profile: string; userId: string; tenantId?: string;
+    operationId: string; executionId: string; sessionId: string; action: string; payloadHash: string;
+  }): Promise<CoreBillingAdmission>;
+  finish(operationRecordId: string, state: "completed" | "cancelled" | "failed_no_dispatch"): Promise<{ ok: boolean; error?: string }>;
+}

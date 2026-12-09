@@ -3,3 +3,5 @@
 AI_ASSERT_SECRET=dev-only-placeholder-min-32-chars-long-assert
 # AI Gateway ID for Workers AI observability (text generation).
 AI_GATEWAY_ID=dev-gateway-id
+# A distinct server-only key, matching LTE's AI_CORE_LTE_ASSERT_SECRET.
+AI_CORE_LTE_ASSERT_SECRET=replace-with-a-unique-server-only-key-at-least-32-characters
