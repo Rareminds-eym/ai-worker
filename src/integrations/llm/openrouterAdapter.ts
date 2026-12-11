@@ -1,50 +1,64 @@
 import { cloudflareTransport, type CreditAttemptTracking, type WorkersAiBinding } from '@/integrations/llm/cloudflareAdapter.js';
 import type { ModelTransport, ChatMessage, ModelPolicy } from '@/integrations/llm/client.js';
 import { WorkerError } from '@/gateway/errors.js';
-import { openRouterGateway, type OpenRouterConfig } from '@/integrations/llm/openrouterGateway.js';
-export type { OpenRouterConfig } from '@/integrations/llm/openrouterGateway.js';
+import { openRouterEndpoint, type OpenRouterConfig } from '@/integrations/llm/openrouter.js';
+export type { OpenRouterConfig } from '@/integrations/llm/openrouter.js';
 
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
-/** REST endpoint is fixed to Cloudflare. Never bypass Gateway on failure. */
+/** Direct OpenRouter transport. Never redispatch an uncertain provider call. */
 export function openRouterTransport(config: OpenRouterConfig, tracking?: CreditAttemptTracking): ModelTransport {
   function transport(timeoutMs: number) {
-    openRouterGateway(config, 'chat/completions');
+    openRouterEndpoint(config, 'chat/completions');
     const ids = new Map<string, string>();
-    let logId: string | null = null;
+    let activeInvocation: string | undefined;
     const wrapped = tracking ? { ...tracking, recorder: { ...tracking.recorder,
+      registerInvocation: async (id: string, model: string) => {
+        activeInvocation = id;
+        await tracking.recorder.registerInvocation(id,model);
+      },
       recordOutcome: (outcome: Parameters<typeof tracking.recorder.recordOutcome>[0]) => tracking.recorder.recordOutcome({
         ...outcome, provider: 'openrouter', ...(ids.has(outcome.invocationId) ? { providerRequestId: ids.get(outcome.invocationId)! } : {}),
       }),
     } } : undefined;
     const binding: WorkersAiBinding = {
-      get aiGatewayLogId() { return logId; },
-      async run(model, inputs, options) {
-        logId = null;
-        const invocationId = options?.gateway?.metadata?.invocation_id;
+      get aiGatewayLogId() { return null; },
+      async run(model, inputs) {
+        const invocationId = activeInvocation;
         const abort = new AbortController();
         const timer = setTimeout(() => abort.abort(), timeoutMs);
         const capture = (json: Record<string, unknown>) => {
-          if (invocationId && typeof json.id === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(json.id)) ids.set(invocationId, json.id);
+          if (invocationId && typeof json.id === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(json.id)) {
+            if (ids.has(invocationId) && ids.get(invocationId) !== json.id) {
+              throw new WorkerError('INVALID_MODEL_OUTPUT','OpenRouter returned conflicting generation identifiers');
+            }
+            ids.set(invocationId, json.id);
+          }
           if (json.error) throw new WorkerError('INVALID_MODEL_OUTPUT', 'OpenRouter reported a generation failure');
         };
         try {
-          const endpoint = openRouterGateway(config, 'chat/completions', options?.gateway?.metadata);
+          const endpoint = openRouterEndpoint(config, 'chat/completions', tracking ? {
+            invocation_id: invocationId ?? '', platform: tracking.platform ?? '', action: tracking.action ?? '',
+          } : {});
           const response = await (config.fetcher ?? fetch)(endpoint.url, {
-              method: 'POST', redirect: 'error', signal: abort.signal,
+              method: 'POST', redirect: 'manual', signal: abort.signal,
               headers: { ...endpoint.headers, 'Content-Type': 'application/json' },
               body: JSON.stringify({ model, messages: inputs.messages, temperature: inputs.temperature,
                 max_tokens: inputs.max_completion_tokens, stream: inputs.stream,
+                // Ask OpenRouter to include its computed cost in usage; without
+                // this its generation record, not the response, holds the cost.
+                usage: { include: true },
                 ...(inputs.stream ? { stream_options: { include_usage: true } } : {}),
                 provider: { allow_fallbacks: false },
               }),
             });
-          logId = response.headers.get('cf-aig-log-id');
+          const headerId = response.headers.get('X-Generation-Id');
+          if (invocationId && headerId && /^[a-zA-Z0-9_-]{1,200}$/.test(headerId)) ids.set(invocationId,headerId);
           if (!response.ok) {
             await response.body?.cancel();
             // One dispatch only, including unknown timeout/5xx outcomes. A new
             // user operation must not silently repeat already paid inference.
-            throw new WorkerError('INVALID_MODEL_OUTPUT', `OpenRouter Gateway rejected the request (${response.status})`);
+            throw new WorkerError('INVALID_MODEL_OUTPUT', `OpenRouter rejected the request (${response.status})`);
           }
           if (!response.body) throw new WorkerError('INVALID_MODEL_OUTPUT', 'OpenRouter returned an empty response');
           const reader = response.body.getReader();
@@ -96,7 +110,7 @@ export function openRouterTransport(config: OpenRouterConfig, tracking?: CreditA
         }
       },
     };
-    return cloudflareTransport({ ai: binding, gatewayId: config.gatewayId, credit: wrapped });
+    return cloudflareTransport({ ai: binding, credit: wrapped });
   }
   return {
     complete: (model: string, messages: ChatMessage[], policy: ModelPolicy) => transport(policy.timeoutMs).complete(model, messages, { ...policy, transportAttempts: 1 }),

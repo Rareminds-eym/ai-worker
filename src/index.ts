@@ -9,6 +9,8 @@ import { handleUsageBatch } from "@/observability/usageConsumer.js";
 import { reconcile } from "@/services/reconciliation.js";
 import { doExecutionStore } from "@/services/stores.js";
 import { timeboxedSso } from "@/credit/ssoCreditClient.js";
+import { walletClient } from '@/credit/wallet-client.js';
+import { gatewayEvidenceReader } from '@/credit/gateway-evidence.js';
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -35,26 +37,33 @@ export default {
       throw new Error("Service misconfigured");
     }
     const store = doExecutionStore(env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("v1")));
-    await handleUsageBatch(
-      {
-        execStore: store,
-        nowMs: () => Date.now(),
-        gateway: env.AI ? { ai: env.AI, gatewayId: env.AI_GATEWAY_ID, openRouterApiKey: env.OPENROUTER_API_KEY } : undefined,
-        // Credit settlement wiring: present only when both the Gateway
-        // reader and the SSO wallet are bound. Absent → credit outbox
-        // events fail loudly (misconfiguration pages, spend never leaks).
-        // Timeboxed generously: the queue has no user waiting on it.
-        credit:
-          env.AI && env.SSO_SERVICE
-            ? { ai: env.AI, gatewayId: env.AI_GATEWAY_ID, sso: timeboxedSso(env.SSO_SERVICE, 30_000) }
-            : undefined,
-      },
-      batch.messages.map((m) => ({
-        body: m.body,
-        ack: () => m.ack(),
-        retry: () => m.retry({ delaySeconds: 10 }),
-      })),
-    );
+    const evidence = env.AI ? gatewayEvidenceReader(env.AI, { accountId: env.CF_ACCOUNT_ID, token: env.CF_AIG_TOKEN }) : undefined;
+    for (const message of batch.messages) {
+      try {
+        await handleUsageBatch(
+          {
+            execStore: store,
+            nowMs: () => Date.now(),
+            wallet: walletClient(env.SSO_SERVICE,30000),
+            gateway: evidence ? { ai: evidence, gatewayId: env.AI_GATEWAY_ID, openRouterApiKey: env.OPENROUTER_API_KEY } : undefined,
+            // Credit settlement wiring: present only when both the Gateway
+            // reader and the SSO wallet are bound. Absent → credit outbox
+            // events fail loudly (misconfiguration pages, spend never leaks).
+            // Timeboxed generously: the queue has no user waiting on it.
+            credit:
+              evidence && env.SSO_SERVICE
+                ? { ai: evidence, gatewayId: env.AI_GATEWAY_ID, sso: timeboxedSso(env.SSO_SERVICE, 30_000) }
+                : undefined,
+          },
+          [{ body: message.body, ack: () => message.ack(), retry: () => message.retry({ delaySeconds: 10 }) }],
+        );
+      } catch {
+        // A transient evidence/RPC failure must retain this outbox row and
+        // retry only its message, without crashing unrelated settlements.
+        console.warn(JSON.stringify({ kind: 'credit-settlement-retry', reason: 'evidence-or-accounting-unavailable' }));
+        message.retry({ delaySeconds: 30 });
+      }
+    }
   },
 
   /**

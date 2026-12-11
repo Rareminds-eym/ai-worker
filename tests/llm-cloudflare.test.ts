@@ -35,6 +35,21 @@ async function collect(transport: ModelTransport): Promise<{ texts: string[]; do
 }
 
 describe("cloudflare adapter request shape", () => {
+  it('never attaches a previous invocation log to a timed-out attempt', async () => {
+    const recordOutcome = vi.fn(async () => undefined);
+    const transport = cloudflareTransport({
+      ai: { aiGatewayLogId: 'previous-request-log', run: async () => new Promise(() => {}) },
+      gatewayId: 'gateway', credit: {
+        executionId: 'execution', operationId: 'operation', sessionId: 'session', newInvocationId: () => 'new-invocation',
+        recorder: { registerInvocation: async () => undefined, recordDispatch: async () => undefined,
+          recordOutcome, fallbackGate: async () => undefined },
+      },
+    });
+    await expect(transport.complete('m', MESSAGES, { ...POLICY_10, timeoutMs: 5, transportAttempts: 1 }))
+      .rejects.toMatchObject({ code: 'DOWNSTREAM_TIMEOUT' });
+    expect(recordOutcome).toHaveBeenCalledWith(expect.objectContaining({ invocationId: 'new-invocation',
+      logCandidate: null, errorKind: 'timeout' }));
+  });
   it('honors a graph single-attempt policy without hidden provider retries', async () => {
     const run = vi.fn(async () => { throw new WorkerError('DEPENDENCY_UNAVAILABLE', 'temporary'); });
     const transport = cloudflareTransport({ ai: bindingFake(run) });

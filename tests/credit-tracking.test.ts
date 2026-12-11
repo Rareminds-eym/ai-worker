@@ -26,7 +26,7 @@ function fakeBinding(response: unknown, opts: { logId?: string | null; failFirst
   } as unknown as WorkersAiBinding & { calls: Call[] };
 }
 
-function tracking(stores: ReturnType<typeof fakeStores>, credit = fakeCredit(), logId = "log-1") {
+function tracking(stores: ReturnType<typeof fakeStores>, credit = fakeCredit(), logId = "log-1", recover = false) {
   const events: Array<{ kind: string; id: string }> = [];
   const recorder = createCreditRecorder(
     {
@@ -37,7 +37,10 @@ function tracking(stores: ReturnType<typeof fakeStores>, credit = fakeCredit(), 
       store: stores.exec,
       sso: credit,
       gatewayId: "gw",
-      ai: {run: async () => ({}), gateway: () => ({getLog: async () => ({id: logId, model: "m1", cost: 0.001, metadata: {invocation_id: "inv-1"}})})},
+      ai: {run: async () => ({}), gateway: () => ({
+        getLog: async () => ({id: logId, model: "m1", cost: 0.001, metadata: {invocation_id: "inv-1"}}),
+        ...(recover ? { findLog: async () => ({id: logId, model: "m1", cost: 0.001, metadata: {invocation_id: "inv-1"}}) } : {}),
+      })},
       nowMs: () => 1000,
       newInvocationId: (() => { let i = 0; return () => `inv-${(i += 1)}`; })(),
     },
@@ -69,7 +72,7 @@ describe("credit-tracked transport", () => {
       logId: state === "pending" ? null : "log-1",
       failFirst: new WorkerError("DOWNSTREAM_TIMEOUT", "slow"),
     });
-    const {recorder} = tracking(stores, credit);
+    const {recorder} = tracking(stores, credit, 'log-1', state === 'exhausted');
     let id = 0;
     const transport = cloudflareTransport({ai: binding, gatewayId: "gw", credit: {
       recorder, newInvocationId: () => `inv-${++id}`, executionId: "exec-1", operationId: "op-1", sessionId: "sess-1",
@@ -125,7 +128,7 @@ describe("credit-tracked transport", () => {
       { logId: "log-r", failFirst: new WorkerError("DOWNSTREAM_TIMEOUT", "slow") },
     );
     let n = 0;
-    const { recorder } = tracking(stores, credit);
+    const { recorder } = tracking(stores, credit, 'log-r', true);
     const t = cloudflareTransport({
       ai: binding, gatewayId: "gw",
       credit: { recorder, newInvocationId: () => `inv-${(n += 1)}`, executionId: "exec-1", operationId: "op-1", sessionId: "sess-1" },
@@ -229,21 +232,15 @@ describe("timeboxed SSO binding", () => {
     const { timeboxedSso } = await import("@/credit/ssoCreditClient.js");
     const hanging = new Proxy({}, { get: () => async () => { await new Promise(() => undefined); } });
     const boxed = timeboxedSso(hanging as never, 50);
-    await expect(boxed.beginCareerOperation({
-      userId: "u", operationId: "op", executionId: "ex",
-      sessionId: "sess", action: "a", payloadHash: "h",
-    })).rejects.toMatchObject({ code: "DEPENDENCY_UNAVAILABLE" });
+    await expect(boxed.finishCareerOperation({ operationRecordId: "op", state: "completed" })).rejects.toMatchObject({ code: "DEPENDENCY_UNAVAILABLE" });
   });
 
   it("passes through healthy calls untouched", async () => {
     const { timeboxedSso } = await import("@/credit/ssoCreditClient.js");
     const inner = fakeCredit();
     const boxed = timeboxedSso(inner, 1000);
-    const res = await boxed.beginCareerOperation({
-      userId: "u", operationId: "op", executionId: "ex",
-      sessionId: "sess", action: "a", payloadHash: "h",
-    });
+    const res = await boxed.finishCareerOperation({ operationRecordId: "op", state: "completed" });
     expect(res).toMatchObject({ ok: true });
-    expect(inner.calls.begin).toBe(1);
+    expect(inner.calls.finish).toBe(1);
   });
 });

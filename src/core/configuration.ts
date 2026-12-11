@@ -3,14 +3,23 @@ import { POLICY, modelPolicy } from "@/config/policy.js";
 import type { CorePlatform } from "@/core/registry.js";
 import { z } from "zod";
 import { ArtifactEvaluationOutputSchema } from "@rareminds-eym/ai-protocol";
+import { EmbeddingOutputSchema } from '@/core/embedding.js';
+
+const SKILLPASSPORT_PRODUCT_ID = '912d5049-e195-46e9-a319-49e3502bf7e7';
 
 /** Explicit initial registration; new platforms supply their own policies/adapters. */
 export function corePlatforms(secret: string, lteSecret = ""): CorePlatform[] {
   const policy = POLICY["career.chat"]!;
   const actions: CorePlatform['actions'][number][] = [];
+  actions.push({action:'facilitator.voice_embedding',embedding:true,version:'1',mode:'response',featureKey:'career_ai',
+    promptId:'skillpassport.facilitator.voice_embedding',promptVersion:'1',billingProfile:'shared_wallet',walletProductId:SKILLPASSPORT_PRODUCT_ID,
+    maxInputChars:9000,tokenBudget:4096,rateLimitPerMinute:10,
+    model:{models:[MODELS.embedding_primary],maxTokens:1,temperature:0,timeoutMs:30000},
+    output:{id:'embedding/1',parse:value=>EmbeddingOutputSchema.parse(value)},
+  });
   actions.push({
     action: "career.chat", version: "1", mode: "stream", featureKey: "career_ai",
-    promptId: "skillpassport.career", promptVersion: "1", billingProfile: "career_ai",
+    promptId: "skillpassport.career", promptVersion: "1", billingProfile: "shared_wallet", walletProductId: SKILLPASSPORT_PRODUCT_ID,
     maxInputChars: 116000,
     tokenBudget: policy.budgetCapTokens, rateLimitPerMinute: policy.rateLimitPerMin,
     model: { models: policy.models, maxTokens: policy.maxOutputTokens, temperature: policy.temperature, timeoutMs: policy.timeoutMs },
@@ -18,7 +27,7 @@ export function corePlatforms(secret: string, lteSecret = ""): CorePlatform[] {
   {
     const model = POLICY['facilitator.suggestions']!;
     actions.push({ action: 'facilitator.suggestions', version: '1', mode: 'response', featureKey: 'career_ai',
-      promptId: 'skillpassport.facilitator.suggestions', promptVersion: '1', billingProfile: 'platform_funded',
+      promptId: 'skillpassport.facilitator.suggestions', promptVersion: '1', billingProfile: 'shared_wallet', walletProductId: SKILLPASSPORT_PRODUCT_ID,
       tokenBudget: model.budgetCapTokens, rateLimitPerMinute: model.rateLimitPerMin,
       model: { models: model.models, maxTokens: model.maxOutputTokens, temperature: model.temperature, timeoutMs: model.timeoutMs },
       output: { id: 'suggestions/1', parse: value => z.array(z.string().trim().min(1).max(2000)).min(3).max(5).parse(value) },
@@ -48,12 +57,12 @@ export function corePlatforms(secret: string, lteSecret = ""): CorePlatform[] {
     'facilitator.worksheet', 'facilitator.lesson_plan', 'facilitator.material_outline', 'facilitator.title'] as const) {
     const value = POLICY[key];
     actions.push({ action: key, version: '1', mode: ['facilitator.chat', 'facilitator.voice_chat', 'facilitator.worksheet', 'facilitator.lesson_plan'].includes(key) ? 'stream' : 'response',
-      featureKey: 'career_ai', promptId: `skillpassport.${key}`, promptVersion: '1', billingProfile: 'platform_funded',
+      featureKey: 'career_ai', promptId: `skillpassport.${key}`, promptVersion: '1', billingProfile: 'shared_wallet', walletProductId: SKILLPASSPORT_PRODUCT_ID,
       maxInputChars: 200000, tokenBudget: value.budgetCapTokens, rateLimitPerMinute: value.rateLimitPerMin, model: modelPolicy(value) });
   }
   for (const kind of ['transcribe', 'speak'] as const) {
     actions.push({ action: `facilitator.${kind}`, media: kind, version: '1', mode: 'response', featureKey: 'career_ai',
-      promptId: `skillpassport.facilitator.${kind}`, promptVersion: '1', billingProfile: 'platform_funded',
+      promptId: `skillpassport.facilitator.${kind}`, promptVersion: '1', billingProfile: 'shared_wallet', walletProductId: SKILLPASSPORT_PRODUCT_ID,
       maxInputChars: 1000, tokenBudget: 1, rateLimitPerMinute: 10,
       model: { models: [kind === 'transcribe' ? MODELS.speech_to_text_primary : MODELS.text_to_speech_primary], maxTokens: 1, temperature: 0, timeoutMs: 60000 } });
   }
@@ -68,7 +77,9 @@ export function corePlatforms(secret: string, lteSecret = ""): CorePlatform[] {
   }] });
   for (const platform of platforms) {
     for (const action of platform.actions) {
-      if (action.billingProfile === 'platform_funded') action.requiresGateway = true;
+      if (['platform_funded','shared_wallet'].includes(action.billingProfile)) {
+        action.requiresGateway = action.model.models.some(model => model.startsWith('@cf/'));
+      }
     }
   }
   return platforms;

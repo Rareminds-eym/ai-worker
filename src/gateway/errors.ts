@@ -47,3 +47,19 @@ export class WorkerError extends Error {
     return new WorkerError(code, message);
   }
 }
+
+/** Only locally authored diagnostics may cross the streaming boundary. */
+export function publicExecutionFailure(error: unknown): { code: AiErrorCode; message: string } {
+  if (error instanceof WorkerError) {
+    if (error.code === 'DOWNSTREAM_TIMEOUT') {
+      return { code: 'DOWNSTREAM_TIMEOUT', message: 'The AI response timed out; usage verification is pending' };
+    }
+    if (['AI_CREDITS_EXHAUSTED','AI_CREDITS_PENDING','AI_REQUEST_IN_PROGRESS'].includes(error.code)) {
+      return { code:error.code, message:error.code==='AI_CREDITS_EXHAUSTED' ? 'AI credits are exhausted or reserved by pending requests'
+        : 'AI credit settlement is pending; check your balance before retrying' };
+    }
+    const safe = /^(OpenRouter rejected the request \([1-5]\d{2}\)|OpenRouter API key is not configured|OpenRouter request failed; reconcile execution before retrying|OpenRouter reported a generation failure|Provider returned no stream|Empty provider response|Stream ended without completion|Provider did not complete the response|MODEL_OUTPUT_LIMIT)$/;
+    if (safe.test(error.message)) return { code: error.code, message: error.message };
+  }
+  return { code: 'DEPENDENCY_UNAVAILABLE', message: 'AI execution failed; check execution status before retrying' };
+}

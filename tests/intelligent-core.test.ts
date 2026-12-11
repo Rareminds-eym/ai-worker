@@ -5,6 +5,7 @@ import { executeCore } from "@/core/execute.js";
 import { signAssertion } from "@/security/executionAuth.js";
 import { fakeStores, fakeTransport } from "./fakes.js";
 import type { CorePlatform } from "@/core/registry.js";
+import { WorkerError } from '@/gateway/errors.js';
 
 const secret = "test-intelligent-core-secret-32-characters";
 const now = 1700000000000;
@@ -32,6 +33,20 @@ function setup() {
   return { deps, stores, counts: () => ({ admissions, finishes }) };
 }
 describe("Intelligent Core execution", () => {
+  it('preserves a safe Gateway rejection and finalizes the failed stream once', async () => {
+    const { deps, counts, stores } = setup();
+    deps.platforms[0]!.actions[0]!.mode = 'stream';
+    deps.billing.admit = async () => ({ operationRecordId: 'oprec', settlement: 'sso-credit' as const,
+      transport: { complete: async () => ({ text: '', usage: null }), stream: async function* () {
+        throw new WorkerError('INVALID_MODEL_OUTPUT', 'OpenRouter rejected the request (401)');
+      } } });
+    const response = await executeCore(deps, await signed('platform-a', { mode: 'stream' }));
+    const text = await (response as Response).text();
+    expect(text).toContain('OpenRouter rejected the request (401)');
+    expect(text).not.toContain('"type":"completed"');
+    expect(await stores.exec.getExecution('exec-1')).toMatchObject({ state: 'failed' });
+    expect(counts().finishes).toBe(1);
+  });
   it('rejects the sixth new request before billing while allowing saved replays', async () => {
     const { deps, counts } = setup();
     deps.platforms[0]!.actions[0]!.rateLimitPerMinute = 5;

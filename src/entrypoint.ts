@@ -11,6 +11,7 @@ import { rpcBoundary } from "@/gateway/rpcBoundary.js";
 import { executeCore } from "@/core/execute.js";
 import { corePlatforms } from "@/core/configuration.js";
 import { coreBillingRouter } from "@/core/billing-router.js";
+import { walletClient } from '@/credit/wallet-client.js';
 import { authorizeCoreControl } from "@/core/control.js";
 
 function depsFromEnv(env: Env): ExecutionDeps {
@@ -23,7 +24,7 @@ function depsFromEnv(env: Env): ExecutionDeps {
         await env.USAGE_QUEUE?.send(message);
       }
     : undefined;
-  const openRouter = { accountId: env.CF_ACCOUNT_ID, apiKey: env.OPENROUTER_API_KEY, gatewayToken: env.CF_AIG_TOKEN };
+  const openRouter = { apiKey: env.OPENROUTER_API_KEY };
   return {
     execStore: doExecutionStore(env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("v1"))),
     budgetStore: doBudgetStore(env.BUDGET_LEDGER.get(env.BUDGET_LEDGER.idFromName("v1"))),
@@ -33,10 +34,9 @@ function depsFromEnv(env: Env): ExecutionDeps {
     transport: modelTransport(env.AI, env.AI_GATEWAY_ID, openRouter),
     openRouter,
     sendUsage,
-    // SSO wallet is optional at wiring time; chat admission fails closed
-    // without it (DEPENDENCY_UNAVAILABLE), other features never touch it.
-    // Timeboxed: a wedged binding must deny fast, never hang the request.
+    // Legacy settlement/control only; all new user billing uses the shared wallet.
     credit: env.SSO_SERVICE ? timeboxedSso(env.SSO_SERVICE, 15_000) : undefined,
+    wallet: walletClient(env.SSO_SERVICE),
     // Raw binding for rebuilding a credit-tracked transport post-admission.
     aiBinding: env.AI,
     gatewayId: env.AI_GATEWAY_ID,
@@ -49,6 +49,14 @@ function statusDeps(env: Env) {
     cancelCredit: env.SSO_SERVICE ? async (executionId: string, userId: string) => {
       const store = doExecutionStore(env.EXECUTION_LEDGER!.get(env.EXECUTION_LEDGER!.idFromName('v1')));
       const execution = await store.getExecution(executionId);
+      const walletReceipt=await store.getPlan(`wallet:${executionId}`);
+      if(walletReceipt){
+        const {operationRecordId}=JSON.parse(walletReceipt.manifest_version) as {operationRecordId:string};
+        let result=await walletClient(env.SSO_SERVICE).finalizeAiCredits({operationRecordId,noDispatch:true});
+        if(result.error==='DISPATCHED')result=await walletClient(env.SSO_SERVICE).finalizeAiCredits({operationRecordId});
+        if(!result.ok&&result.error!=='PENDING_COST'&&result.error!=='RESERVATION_EXCEEDED')throw new WorkerError('DEPENDENCY_UNAVAILABLE','Credit cancellation pending');
+        return;
+      }
       if (execution?.action === 'orchestration.assist') return; // Legacy platform-funded roots still drain through controls.
       if (execution?.action.startsWith('intelligentCore.')) {
         const registry = corePlatforms(env.AI_ASSERT_SECRET ?? "", env.AI_CORE_LTE_ASSERT_SECRET);

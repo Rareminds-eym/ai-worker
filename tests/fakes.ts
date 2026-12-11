@@ -235,10 +235,6 @@ export function fakeCredit(overrides: Partial<SsoCreditBinding> = {}): SsoCredit
       calls.get += 1;
       return { ok: true, granted_credits: "30", spent_credits: "0", remaining_credits: "30", revision: 1 };
     },
-    beginCareerOperation: async () => {
-      calls.begin += 1;
-      return { ok: true, duplicate: false, account_id: "acct-1", operation_record_id: "oprec-1", policy_id: "pol-1" };
-    },
     registerCareerInvocation: async () => {
       calls.register += 1;
       return { ok: true, usage_id: "inv-1", revision: 1, duplicate: false };

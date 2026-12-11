@@ -31,7 +31,7 @@ export interface WorkersAiBinding {
   ): Promise<unknown>;
   /** Most-recent-run Gateway log id. Correlation is verified, never assumed. */
   readonly aiGatewayLogId?: string | null;
-  gateway?(id: string): { getLog(logId: string): Promise<GatewayLogEntry> };
+  gateway?(id: string): { getLog(logId: string): Promise<GatewayLogEntry>; findLog?(invocationId: string): Promise<GatewayLogEntry | null> };
 }
 
 export interface CreditAttemptTracking {
@@ -187,7 +187,9 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         inputTokens: null,
         outputTokens: null,
         latencyMs: Date.now() - start,
-        logCandidate: readLogCandidate(),
+        // A rejected/timed-out run may leave the binding's previous log ID.
+        // Recover this attempt by invocation metadata, never by that stale ID.
+        logCandidate: null,
         errorKind: classifyError(err),
       });
     } catch {

@@ -6,7 +6,7 @@ import { openRouterTransport, type OpenRouterConfig } from '@/integrations/llm/o
 export function modelTransport(ai: WorkersAiBinding, gatewayId?: string,
   openRouter?: OpenRouterConfig, credit?: CreditAttemptTracking): ModelTransport {
   const native = cloudflareTransport({ ai, gatewayId, credit });
-  const external = openRouterTransport({ ...openRouter, gatewayId }, credit);
+  const external = openRouterTransport({ ...openRouter }, credit);
   return {
     complete: (model, messages, policy) => (model.startsWith('@cf/') ? native : external).complete(model, messages, policy),
     stream: (model, messages, policy) => (model.startsWith('@cf/') ? native : external).stream(model, messages, policy),

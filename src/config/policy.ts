@@ -14,9 +14,11 @@ function instruction(tokens: number, budget: number, temperature: number, rate =
 }
 export const POLICY = {
   'facilitator.chat': instruction(2400, 24000, 0.7),
-  'facilitator.voice_chat': instruction(1600, 16000, 0.7),
-  'facilitator.select_mode': instruction(100, 8000, 0, 30, 3500),
-  'facilitator.compress_evidence': instruction(2200, 48000, 0),
+  // Keep below the platform's 120s generation deadline, including remote
+  // binding setup and time to the first streamed byte.
+  'facilitator.voice_chat': instruction(1600, 16000, 0.7, 30, 90000),
+  'facilitator.select_mode': instruction(100, 8000, 0, 30, 15000),
+  'facilitator.compress_evidence': instruction(2200, 48000, 0, 30, 120000),
   'facilitator.worksheet': instruction(8000, 48000, 0.7, 10, 120000),
   'facilitator.lesson_plan': instruction(5000, 48000, 0.7, 10, 120000),
   'facilitator.material_outline': instruction(800, 32000, 0.7, 10, 120000),

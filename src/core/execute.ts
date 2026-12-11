@@ -3,7 +3,7 @@ import { CoreRequestSchema, CoreOutputSchema, serializeCoreIdentity } from "@rar
 import type { CoreOutput, ChatEvent } from "@rareminds-eym/ai-protocol";
 import type { ExecutionDeps } from "@/core/dependencies.js";
 import { verifyAssertion } from "@/security/executionAuth.js";
-import { WorkerError } from "@/gateway/errors.js";
+import { WorkerError, publicExecutionFailure } from "@/gateway/errors.js";
 import { createMeter, finalizeExecution } from "@/gateway/finalizeExecution.js";
 import type { FinalizeDeps } from "@/gateway/finalizeExecution.js";
 import { toSseResponse } from "@/gateway/streamSession.js";
@@ -14,6 +14,7 @@ import { resolveCoreAction } from "@/core/registry.js";
 import type { CorePlatform } from "@/core/registry.js";
 import type { CoreBilling, CoreBillingAdmission } from "@/core/billing.js";
 import { executeMedia } from '@/core/media.js';
+import { executeEmbedding } from '@/core/embedding.js';
 
 export interface CoreDeps extends Pick<ExecutionDeps, "execStore" | "budgetStore" | "rateStore" | "newExecutionId" | "nowMs">, Pick<FinalizeDeps, "sendUsage"> {
   aiBinding?: ExecutionDeps['aiBinding'];
@@ -87,7 +88,8 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
   const finalizer = { ...deps, creditFinisher: { finish: (id: string, state: string) => deps.billing.finish(id, state === "completed" ? "completed" : "cancelled") } };
   async function finish(state: "completed" | "failed" | "cancelled", result?: string) {
     return finalizeExecution(finalizer, executionId, { state, usage: meter, requestId: request.requestId, traceId: executionId,
-      result, creditOperationRecordId: billing?.settlement === "sso-credit" ? billing.operationRecordId : undefined });
+      result, creditOperationRecordId: billing?.settlement === "sso-credit" ? billing.operationRecordId : undefined,
+      walletOperationRecordId: billing?.walletOperationRecordId });
   }
   try {
     const manifest = JSON.stringify({ wire: 'core/1', actionVersion: action.version,
@@ -106,7 +108,8 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
     } else {
       billing = await deps.billing.admit({ platform: platform.id, profile: action.billingProfile, userId: claims.userId,
         tenantId: claims.tenantId, operationId: operationKey, executionId, sessionId: request.input.sessionId,
-        action: expectedAction, payloadHash: inputHash });
+        action: expectedAction, payloadHash: inputHash,
+        ...(action.walletProductId ? { wallet: {productId:action.walletProductId,featureKey:action.action} } : {}) });
       if (!await deps.budgetStore.reserve(executionId, action.tokenBudget, action.tokenBudget)) throw new WorkerError("BUDGET_EXCEEDED", "Budget reservation rejected");
       if (graph) await saveGraphRecord(deps.execStore, executionId, 'ready', {
         settlement: billing.settlement, operationRecordId: billing.operationRecordId, traceContext: billing.traceContext,
@@ -138,10 +141,22 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
         return result;
       } finally { clearInterval(heartbeat); await renewal; }
     }
+    if (action.embedding) {
+      started=true;
+      meter.record({inputTokens:null,outputTokens:null});
+      const embedded=await executeEmbedding(deps,request,action,billing.recorder);
+      meter.inputTokens=embedded.inputTokens;
+      if ((await deps.execStore.getExecution(executionId))?.state !== 'running') throw new WorkerError('INVALID_INPUT','Execution is no longer running');
+      const result:CoreOutput={executionId,text:'',model:action.model.models[0],structured:action.output!.parse(embedded.output)};
+      await finish('completed',JSON.stringify(result));
+      return result;
+    }
     if (action.media) {
       started = true;
       meter.record({ inputTokens: null, outputTokens: null });
-      const output = await executeMedia(deps, request, action, executionId);
+      const { output, usage } = await executeMedia(deps, request, action, executionId, billing.recorder);
+      meter.inputTokens = usage?.inputTokens ?? null;
+      meter.outputTokens = usage?.outputTokens ?? null;
       if ((await deps.execStore.getExecution(executionId))?.state !== 'running') throw new WorkerError('INVALID_INPUT', 'Execution is no longer running');
       if (output instanceof Response) {
         await finish('completed'); // Audio bytes are not persisted in the execution ledger.
@@ -167,7 +182,10 @@ export async function executeCore(deps: CoreDeps, body: unknown): Promise<CoreOu
           yield { type: "completed", executionId, outcome: "answered" };
         } catch (error) {
           const limited = error instanceof WorkerError && error.code === 'PARTIAL_MODEL_OUTPUT' && error.message === 'MODEL_OUTPUT_LIMIT';
-          yield { type: "failed", error: { code: limited ? 'PARTIAL_MODEL_OUTPUT' : "DEPENDENCY_UNAVAILABLE", message: limited ? 'MODEL_OUTPUT_LIMIT' : "AI execution failed; check execution status before retrying", requestId: request.requestId, retryable: false } };
+          const failure = publicExecutionFailure(error);
+          console.error(JSON.stringify({ event: 'core.stream_failed', executionId, requestId: request.requestId,
+            action: action.action, code: failure.code, reason: failure.message }));
+          yield { type: "failed", error: { code: limited ? 'PARTIAL_MODEL_OUTPUT' : failure.code, message: limited ? 'MODEL_OUTPUT_LIMIT' : failure.message, requestId: request.requestId, retryable: false } };
         }
       }
       return toSseResponse(streamAdmittedTask({ execStore: deps.execStore, executionId, requestId: request.requestId }, events()), terminal => finish(terminal.outcome).then(() => undefined));

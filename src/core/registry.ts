@@ -3,6 +3,7 @@ import type { ModelPolicy } from "@/integrations/llm/client.js";
 import { WorkerError } from "@/gateway/errors.js";
 
 export interface CoreAction {
+  embedding?: boolean;
   requiresGateway?: boolean;
   media?: 'transcribe' | 'speak';
   action: string;
@@ -15,6 +16,7 @@ export interface CoreAction {
   tokenBudget: number;
   rateLimitPerMinute: number;
   billingProfile: string;
+  walletProductId?: string;
   maxInputChars?: number;
   orchestration?: {
     allowedActions: readonly string[];
@@ -42,8 +44,12 @@ export function resolveCoreAction(platforms: readonly CorePlatform[], request: C
       || action.output?.id !== request.input.outputSchemaId) {
     throw new WorkerError("INVALID_INPUT", "Request does not match the registered action contract");
   }
-  if (action.media !== request.input.media?.kind || (action.media && (request.input.orchestration || action.mode !== 'response' || action.billingProfile !== 'platform_funded'))) {
+  if (action.media !== request.input.media?.kind || (action.media && (request.input.orchestration || action.mode !== 'response' || !['platform_funded','shared_wallet'].includes(action.billingProfile)))) {
     throw new WorkerError('INVALID_INPUT', 'Media input does not match action policy');
+  }
+  if (action.embedding && (request.mode !== 'response' || request.input.media || request.input.orchestration
+      || request.input.history.length || request.input.evidence.length || request.input.generation || request.input.message.length > 8000)) {
+    throw new WorkerError('INVALID_INPUT','Embedding input does not match action policy');
   }
   if (request.input.generation?.maxOutputTokens && request.input.generation.maxOutputTokens > action.model.maxTokens) {
     throw new WorkerError('INVALID_INPUT', 'Requested output exceeds registered policy');

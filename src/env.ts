@@ -1,4 +1,5 @@
 import type { SsoCreditBinding } from "@/credit/ssoCreditClient.js";
+import type { WalletBinding } from '@/credit/wallet-client.js';
 
 export interface Env {  ENVIRONMENT?: string;
   AI_CORE_LTE_ASSERT_SECRET?: string;
@@ -17,8 +18,8 @@ export interface Env {  ENVIRONMENT?: string;
   RATE_LIMITER?: DurableObjectNamespace;
   USAGE_QUEUE?: Queue;
   /**
-   * Service binding to the SSO worker (sso-api) for the Career AI credit
-   * wallet. Required for chat; other features never touch it.
+   * Request-scoped SSO binding for shared-wallet actions and legacy Career
+   * reconciliation. Platform-funded actions do not require a customer wallet.
    */
-  SSO_SERVICE?: SsoCreditBinding;
+  SSO_SERVICE?: SsoCreditBinding & Partial<WalletBinding>;
 }

@@ -21,3 +21,40 @@ it('retains missing Gateway evidence for recovery instead of assuming zero cost'
  const ack=vi.fn(),retry=vi.fn();await handleUsageBatch({execStore:stores.exec,nowMs:()=>2},[{body:{outboxId:id,executionId:'e'},ack,retry}]);
  expect(retry).toHaveBeenCalledOnce();expect(ack).not.toHaveBeenCalled();expect((await stores.exec.getOutbox(id))?.delivered).toBe(0);
 });
+it('does not treat reported Whisper response cost as reconciled generation evidence',async()=>{
+ const stores=fakeStores();const id=await stores.exec.outboxAppend('e',JSON.stringify({kind:'platform-invocation',stage:'outcome',
+  invocationId:'i',model:MODELS.speech_to_text_primary,provider:'openrouter',recordedAt:1,inputTokens:null,outputTokens:11,
+  providerUsage:{source:'openrouter-response',totalTokens:null,audioSeconds:4.5,reportedCostUsd:0.00005}}));
+ const ack=vi.fn(),retry=vi.fn();await handleUsageBatch({execStore:stores.exec,nowMs:()=>2},[{body:{outboxId:id,executionId:'e'},ack,retry}]);
+ expect(retry).toHaveBeenCalledOnce();expect(ack).not.toHaveBeenCalled();expect(await stores.exec.getPlan('trace-cost:i')).toBeNull();
+ expect((await stores.exec.getOutbox(id))?.event).toContain('0.00005');
+});
+it.each([
+ {action:'facilitator.transcribe'},
+ {action:'another-platform.transcription',mediaKind:'transcribe'},
+])('recovers pending successful audio through the queue: %j',async identity=>{
+ const stores=fakeStores();const id=await stores.exec.outboxAppend('e',JSON.stringify({kind:'platform-invocation',stage:'outcome',
+  invocationId:'i',model:MODELS.speech_to_text_primary,provider:'openrouter',providerRequestId:'gen-stt-test',logCandidate:'log',ok:true,recordedAt:1,...identity,
+  providerUsage:{source:'openrouter-response',audioSeconds:3.959,reportedCostUsd:0.00001318347}}));
+ const ai={run:vi.fn(),gateway:()=>({getLog:async()=>({id:'log',provider:'openrouter',model:MODELS.speech_to_text_primary,metadata:{invocation_id:'i'}})})};
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({data:{id:'gen-stt-test',model:MODELS.speech_to_text_primary,api_type:'stt',streamed:false,
+  cancelled:false,is_byok:false,finish_reason:null,total_cost:0.000013183,tokens_prompt:null,tokens_completion:10}})));
+ try {
+  const ack=vi.fn(),retry=vi.fn();await handleUsageBatch({execStore:stores.exec,nowMs:()=>2,gateway:{ai,gatewayId:'gateway',openRouterApiKey:'test-key'}},[{body:{outboxId:id,executionId:'e'},ack,retry}]);
+  expect(ack).toHaveBeenCalledOnce();expect(retry).not.toHaveBeenCalled();expect((await stores.exec.getOutbox(id))?.delivered).toBe(1);
+  const plan=await stores.exec.getPlan('trace-cost:i');expect(JSON.parse(plan!.manifest_version)).toMatchObject({state:'resolved',cost:'0.000013183000',
+   usage:{source:'openrouter-generation',inputTokens:null,outputTokens:10}});
+  expect((await stores.exec.getOutbox(id))?.event).toContain('0.00001318347');
+ } finally {vi.unstubAllGlobals();}
+});
+it('does not accept null-finish audio for a failed invocation',async()=>{
+ const stores=fakeStores();const id=await stores.exec.outboxAppend('e',JSON.stringify({kind:'platform-invocation',stage:'outcome',
+  invocationId:'i',model:MODELS.speech_to_text_primary,provider:'openrouter',providerRequestId:'gen-stt-test',logCandidate:'log',ok:false,mediaKind:'transcribe',recordedAt:1}));
+ const ai={run:vi.fn(),gateway:()=>({getLog:async()=>({id:'log',provider:'openrouter',model:MODELS.speech_to_text_primary,metadata:{invocation_id:'i'}})})};
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({data:{id:'gen-stt-test',model:MODELS.speech_to_text_primary,api_type:'stt',streamed:false,
+  cancelled:false,is_byok:false,finish_reason:null,total_cost:0.000013183}})));
+ try {
+  const ack=vi.fn(),retry=vi.fn();await handleUsageBatch({execStore:stores.exec,nowMs:()=>2,gateway:{ai,gatewayId:'gateway',openRouterApiKey:'test-key'}},[{body:{outboxId:id,executionId:'e'},ack,retry}]);
+  expect(retry).toHaveBeenCalledOnce();expect(ack).not.toHaveBeenCalled();expect(await stores.exec.getPlan('trace-cost:i')).toBeNull();
+ } finally {vi.unstubAllGlobals();}
+});
