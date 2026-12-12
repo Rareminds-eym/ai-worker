@@ -2,7 +2,7 @@
 
 # ADR 0001 — RPC entrypoint with one internal execution gateway
 
-Status: accepted. Implemented (dormant — no callers flipped, zero spend).
+Status: superseded. See [ADR 0002](0002-generic-core-and-embedding.md). The implementation details below are historical.
 
 ## Decision
 

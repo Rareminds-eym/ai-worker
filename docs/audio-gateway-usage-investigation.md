@@ -1,3 +1,5 @@
+> Documentation status (12 December 2026): historical evidence, not current setup instructions. Start with [current architecture and documentation index](README.md). Earlier routes, removed files, test totals and open incidents below reflect their recorded dates.
+
 > Historical investigation: new OpenRouter calls now bypass Cloudflare Gateway. See [current direct integration](openrouter-direct.md). Earlier findings below describe the retired route.
 
 # OpenRouter audio usage missing from Cloudflare columns

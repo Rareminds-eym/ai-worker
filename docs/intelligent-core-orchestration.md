@@ -1,5 +1,7 @@
 # Intelligent Core orchestration
 
+Current architecture reviewed 12 December 2026. See [ADR 0002](adr/0002-generic-core-and-embedding.md). The separately exported generic embedding infrastructure service is not a graph task or a user-wallet admission shortcut.
+
 The platform backend supplies a signed `core/1` request with a `graph/1` definition in `input.orchestration`. The Worker runs registered action IDs, not persona-specific routing. This is a bounded, backend-defined graph. It does not let a browser or model invent actions, tools, database access or provider endpoints.
 
 ## Request and execution

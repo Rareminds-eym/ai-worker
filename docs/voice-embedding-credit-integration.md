@@ -1,8 +1,10 @@
-# Voice Facilitator embedding credits — 11 December 2026
+# Voice Facilitator embedding credits
+
+Updated 12 December 2026. See [generic embedding relocation](embedding-worker-relocation.md) for current infrastructure routing.
 
 ## Scope and behavior
 
-Only embeddings requested while processing a Voice Facilitator conversation now use the authenticated actor's shared wallet. SkillPassport passes its existing validated `inputMode: voice` into evidence preparation; the embedding call uses the signed `facilitator.voice_embedding` action. Text-only embeddings and background document indexing retain the existing embedding Worker path and billing behavior. If no embedding call is needed for the selected evidence path, no embedding charge is created.
+Only embeddings requested while processing a Voice Facilitator conversation now use the authenticated actor's shared wallet. SkillPassport passes its existing validated `inputMode: voice` into evidence preparation; the embedding call uses the signed `facilitator.voice_embedding` action. Text-only query embeddings and background course indexing now use the generic embedding service inside the AI Worker through the Facilitator-specific binding. Their platform-funded billing behavior is unchanged. Only the voice query path described here adds a user-wallet charge. If no embedding call is needed for the selected evidence path, no embedding charge is created.
 
 The generic core's existing signed message/structured-output contract carries the query and embedding result (`embedding/1`), so no protocol wire change or new database table is required. The registered server policy fixes the embedding capability/model and dimensions. Browsers cannot select provider URLs/models. Semantic model compatibility is preserved: Gemini Embedding 2 Preview, 1536 dimensions and `search_query`, matching the prior retrieval-query path. Equal dimensions alone are not accepted as proof of model compatibility.
 

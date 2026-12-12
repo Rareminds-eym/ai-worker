@@ -1,5 +1,7 @@
 import { AiService, dispatchIntelligentCore } from "@/entrypoint.js";
 import { handleCoreHttp } from "@/core/http.js";
+import { handleEmbeddingHttp } from '@/embedding/http.js';
+export { EmbeddingService } from '@/embedding/entrypoint.js';
 import type { Env } from "@/env.js";
 export { ExecutionLedger } from "@/state/ExecutionLedger.js";
 export { BudgetLedger } from "@/state/BudgetLedger.js";
@@ -19,6 +21,7 @@ export default {
         return new Response(null, { status: 204, headers: getCorsHeaders(request, env) });
       }
       const url = new URL(request.url);
+      if (url.pathname.startsWith('/embeddings/')) return handleEmbeddingHttp(request,env);
       if (request.method === "POST" && url.pathname === "/v1/ai/execute") {
         return handleCoreHttp(request, input => dispatchIntelligentCore(env, input));
       }

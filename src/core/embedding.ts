@@ -1,7 +1,8 @@
+import { validateEmbeddingResponse } from '@/embedding/validation.js';
 import type { CoreRequest } from '@rareminds-eym/ai-protocol';
 import type { ExecutionDeps } from '@/core/dependencies.js';
 import type { CreditAttemptRecorder } from '@/credit/invocationRecorder.js';
-import { EMBEDDING_DIMENSIONS, MODEL_ALIASES } from '@/config/models.js';
+import { EMBEDDING_DIMENSIONS } from '@/config/models.js';
 import { openRouterEndpoint } from '@/integrations/llm/openrouter.js';
 import { WorkerError } from '@/gateway/errors.js';
 import type { CoreAction } from '@/core/registry.js';
@@ -44,10 +45,9 @@ export async function executeEmbedding(deps:Pick<ExecutionDeps,'openRouter'|'now
         text+=decoder.decode(chunk.value,{stream:true});}text+=decoder.decode();
       }finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
       const json=JSON.parse(text);identify(json.id);
-      if(json.model!==model&&!MODEL_ALIASES[model]?.includes(json.model))throw new WorkerError('INVALID_MODEL_OUTPUT','Incompatible embedding model');
-      if(json.object!=='list'||!Array.isArray(json.data)||json.data.length!==1||json.data[0]?.index!==0)throw new WorkerError('INVALID_MODEL_OUTPUT','Invalid embedding response');
+      const vectors=validateEmbeddingResponse(json,1);
       inputTokens=Number.isSafeInteger(json.usage?.prompt_tokens)&&json.usage.prompt_tokens>=0?json.usage.prompt_tokens:null;
-      return EmbeddingOutputSchema.parse({model,dimensions:EMBEDDING_DIMENSIONS,embedding:json.data[0].embedding});
+      return EmbeddingOutputSchema.parse({model,dimensions:EMBEDDING_DIMENSIONS,embedding:vectors[0]!.embedding});
     };
     const result=await Promise.race([work(),new Promise<never>((_,reject)=>{
       timer=setTimeout(()=>{controller.abort();reject(new WorkerError('DOWNSTREAM_TIMEOUT','Embedding deadline exceeded'));},action.model.timeoutMs);

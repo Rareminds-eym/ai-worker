@@ -1,5 +1,38 @@
 # Facilitator shared-credit integration
 
+## Current status ? 12 December 2026
+
+Registered user-billed actions use the generic SSO shared wallet. Funding also
+supports dedicated and combined policies; current local funding is shared.
+Only voice-query embeddings are user-billed. Facilitator text-query and course
+index embeddings now run inside the generic AI Worker embedding service with
+their existing platform-funded behavior. See [embedding relocation](embedding-worker-relocation.md)
+and [voice credit boundaries](voice-embedding-credit-integration.md).
+
+Native Cloudflare calls use Gateway evidence. OpenRouter calls are direct and
+use validated generation evidence. Verified zero cost means zero debit and
+release of the reservation; unknown cost stays pending. The provisional
+one-credit hold is not a fixed or minimum charge. The four voice model paths
+remain separate operations; parent-turn aggregation is not implemented.
+
+SSO owns `user_ai_credit_accounts`, `ai_credit_wallet_operations`,
+`ai_credit_wallet_allocations`, `ai_credit_wallet_invocations` and
+`ai_credit_ledger`. Settings and conversion/funding policies are configuration,
+not additional user balances. Legacy usage/operation tables support retained
+history. Archived display caches/outboxes are not accounting authorities.
+
+The 30-credit starter is product configuration, not a guaranteed current user
+balance. A user-authorized disposable local reset on 12 December cleared local
+AI financial history and created one 100-credit shared wallet. That is local
+test data, not a schema migration, subscription allocation or production policy.
+No production reset or deployment is implied.
+
+## Historical implementation and incident record
+
+The dated sections below preserve evidence as observed at those times. Account
+amounts, counts, temporary blockers and old provider routes are historical; use
+[current integrations](integrations.md) and [operations](operations.md) for runtime guidance.
+
 Scope: SkillPassport Facilitator for every authenticated, resource-authorized role, including learners, educators, school admins and college admins. No role selects another user's wallet. LTE retains platform-funded behavior. New Career requests use the same shared wallet; legacy billing adapters remain available to reconcile earlier requests.
 
 Delivery sequence:
@@ -17,7 +50,7 @@ No new per-role or per-feature allowance is minted. The existing configured 30-c
 
 Implemented: request-scoped shared billing adapter, durable admission and invocation recovery, verified-cost queue settlement, cancellation handling, shared balance refresh, and resource-scoped school/college administrator course access. The billing boundary derives the authenticated subject; it does not branch on role or issue separate role allowances.
 
-Applied locally: SSO migrations `20270328020013` and `20270328020014`, and SkillPassport migration `20270411000008`. The educator account retains 30 available credits, with no historical generations charged. Twelve registered Career/Facilitator actions use shared funding. Existing pending legacy costs block transfer; eligible remaining Career balances transfer once without another starter grant.
+Applied locally: SSO migrations `20270328020013` and `20270328020014`, and SkillPassport migration `20270411000008`. At that verification point, the educator account retained 30 available credits, with no historical generations charged. Twelve registered Career/Facilitator actions use shared funding. Existing pending legacy costs block transfer; eligible remaining Career balances transfer once without another starter grant.
 
 Validation: Worker unit and runtime suites, SSO boundary and SQL scenarios, real PostgreSQL concurrency checks, course authorization SQL checks, and SSO/Pages Functions bundles. Synthetic provider costs verify accounting without paid inference. See repository tests for individual scenarios.
 
@@ -45,7 +78,7 @@ Cloudflare API reference: https://developers.cloudflare.com/api/ai-gateway/logs/
 
 Removed the Worker Career admission adapter and legacy admission helper/client contract, and removed SSO's `beginCareerOperation` RPC. New Career and registered Facilitator actions declare `shared_wallet` directly; the later profile-rewriting loop is removed. Legacy settlement, cancellation and evidence APIs remain for historical operations. Old SQL migrations/functions and financial tables are retained for history and legacy transfer; they are not active new-request routes.
 
-Removed SkillPassport's local balance-cache query/upsert path and `SyncService.syncCreditBalance`. Both existing UI endpoints use the common `functions/lib/ai-credit-balance.ts` boundary. Their response formats stay compatible. Career retains its existing shared-wallet initialization/eligible transfer via the SSO projection; Facilitator balance reads remain strictly read-only. Neither endpoint uses the local cache or floating-point subtraction/fallback 30-credit values.
+Removed SkillPassport's local balance-cache query/upsert path and `SyncService.syncCreditBalance`. Both existing UI endpoints use the common `functions/lib/ai-credit-balance.ts` boundary. Their response formats stay compatible. Career retains its existing shared-wallet initialization/eligible transfer via the SSO projection; At this cleanup checkpoint, Facilitator balance reads remained strictly read-only; inspect the current shared initialization/projection boundary before assuming the historical behavior. Neither endpoint uses the local cache or floating-point subtraction/fallback 30-credit values.
 
 Removed SSO's scheduled display-sync sender. The old HTTP push endpoint returns 410 instead of accepting writes or falling through to an SPA. Migration `20270328020015_retire_ai_balance_cache_sync.sql` preserves old outbox records, marks unsent ones retired and suppresses new obsolete display intents. Accounting functions continue unchanged. Applied locally: 100 outbox records retired; a before/after fingerprint of every complete credit-account row was identical. Historical SkillPassport cache table and SSO outbox table are archives, not active authorities. No balances or provider costs were changed by cleanup; no model calls or production deployments.
 
