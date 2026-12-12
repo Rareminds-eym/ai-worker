@@ -1,5 +1,5 @@
 import {describe, it, expect} from "vitest";
-import {normalizeBindingError, isRetryable} from "../src/integrations/llm/retryPolicy.js";
+import {normalizeBindingError, isRetryable} from "@/integrations/llm/retryPolicy.js";
 
 describe("Workers AI binding error classification", () => {
   it.each(["named", "prefixed"])("classifies %s upstream errors", (shape) => {

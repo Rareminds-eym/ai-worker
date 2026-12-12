@@ -1,14 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { WorkerError, toHttpStatus } from "../src/gateway/errors.js";
-import { validateCareerRequest } from "../src/gateway/validate.js";
-
-const envelope = {
-  contractVersion: "1",
-  requestId: "r-1",
-  operationId: "op-1",
-  executionAssertion: "assert",
-  actor: { actorId: "u-1", product: "skillpassport" },
-} as const;
+import { WorkerError, toHttpStatus } from "@/gateway/errors.js";
 
 describe("worker error codes", () => {
   it("maps codes to semantic HTTP statuses", () => {
@@ -30,25 +21,5 @@ describe("worker error codes", () => {
     expect(back.code).toBe("BUDGET_EXCEEDED");
     expect(WorkerError.fromPrefix("garbage").code).toBe("INTERNAL_ERROR");
     expect(WorkerError.fromPrefix("MADE_UP: x").code).toBe("INTERNAL_ERROR");
-  });
-});
-
-describe("career request validation", () => {
-  it("accepts a known feature and denies unknown ones pre-spend", () => {
-    const ok = validateCareerRequest({
-      ...envelope,
-      feature: "chat",
-      input: { conversationId: "123e4567-e89b-12d3-a456-426614174000", message: "hi" },
-    });
-    expect(ok.feature).toBe("chat");
-    expect(() =>
-      validateCareerRequest({ ...envelope, feature: "free-form", input: {} }),
-    ).toThrowError(WorkerError);
-    try {
-      validateCareerRequest({ ...envelope, feature: "free-form", input: {} });
-      expect.unreachable();
-    } catch (err) {
-      expect((err as WorkerError).code).toBe("INVALID_INPUT");
-    }
   });
 });

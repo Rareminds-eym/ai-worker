@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cancelExecution, getStatus } from "../src/gateway/status.js";
-import { WorkerError } from "../src/gateway/errors.js";
+import { cancelExecution, getStatus } from "@/gateway/status.js";
+import { WorkerError } from "@/gateway/errors.js";
 import { fakeStores } from "./fakes.js";
 
 const deps = (stores: ReturnType<typeof fakeStores>) => ({
@@ -14,7 +14,7 @@ const STRANGER = { userId: "u-9", product: "skillpassport" };
 describe("execution status", () => {
   it("reads owned running executions and denies unknown ones", async () => {
     const stores = fakeStores();
-    await stores.exec.createExecution("e-1", 1, { ...OWNER, action: "careerTalentStrategist.chat" });
+    await stores.exec.createExecution("e-1", 1, { ...OWNER, action: "intelligentCore.career.chat" });
     const status = await getStatus(deps(stores), "e-1", OWNER);
     expect(status).toMatchObject({ executionId: "e-1", state: "running" });
     await expect(getStatus(deps(stores), "missing", OWNER)).rejects.toMatchObject({ code: "INVALID_INPUT" });
@@ -23,7 +23,7 @@ describe("execution status", () => {
 
   it("denies cross-owner reads without probing existence", async () => {
     const stores = fakeStores();
-    await stores.exec.createExecution("e-1", 1, { ...OWNER, action: "careerTalentStrategist.chat" });
+    await stores.exec.createExecution("e-1", 1, { ...OWNER, action: "intelligentCore.career.chat" });
     await expect(getStatus(deps(stores), "e-1", STRANGER)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(getStatus(deps(stores), "e-1", { userId: "u-1", product: "lte" })).rejects.toMatchObject({
       code: "UNAUTHORIZED",
@@ -34,7 +34,7 @@ describe("execution status", () => {
 describe("cancel execution", () => {
   it("retries wallet cancellation after a lost acknowledgement without cancelling another user", async () => {
     const stores = fakeStores();
-    await stores.exec.createExecution("cancel-credit", 1, {...OWNER, action: "careerTalentStrategist.chat"});
+    await stores.exec.createExecution("cancel-credit", 1, {...OWNER, action: "intelligentCore.career.chat"});
     let calls = 0;
     const creditDeps = {...deps(stores), cancelCredit: async (executionId: string, userId: string) => {
       expect(executionId).toBe("cancel-credit"); expect(userId).toBe(OWNER.userId);
@@ -50,7 +50,7 @@ describe("cancel execution", () => {
 
   it("cancels owned running executions and leaves terminal ones untouched", async () => {
     const stores = fakeStores();
-    await stores.exec.createExecution("e-run", 1, { ...OWNER, action: "careerTalentStrategist.chat" });
+    await stores.exec.createExecution("e-run", 1, { ...OWNER, action: "intelligentCore.career.chat" });
     const cancelled = await cancelExecution(deps(stores), "e-run", OWNER);
     expect(cancelled.state).toBe("cancelled");
     const again = await cancelExecution(deps(stores), "e-run", OWNER);
@@ -62,7 +62,7 @@ describe("cancel execution", () => {
 
   it("denies cross-owner cancellation", async () => {
     const stores = fakeStores();
-    await stores.exec.createExecution("e-run", 1, { ...OWNER, action: "careerTalentStrategist.chat" });
+    await stores.exec.createExecution("e-run", 1, { ...OWNER, action: "intelligentCore.career.chat" });
     await expect(cancelExecution(deps(stores), "e-run", STRANGER)).rejects.toMatchObject({
       code: "UNAUTHORIZED",
     });
@@ -72,9 +72,9 @@ describe("cancel execution", () => {
   });
 
   it("lets cancellation win over a late completion", async () => {
-    const { finalizeExecution } = await import("../src/gateway/finalizeExecution.js");
+    const { finalizeExecution } = await import("@/gateway/finalizeExecution.js");
     const stores = fakeStores();
-    await stores.exec.createExecution("e-race", 1, { ...OWNER, action: "careerTalentStrategist.chat" });
+    await stores.exec.createExecution("e-race", 1, { ...OWNER, action: "intelligentCore.career.chat" });
     await stores.budget.reserve("e-race", 100, 100);
     await cancelExecution(deps(stores), "e-race", OWNER);
     await finalizeExecution(

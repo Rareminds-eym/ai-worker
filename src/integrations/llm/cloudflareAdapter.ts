@@ -1,8 +1,9 @@
-import type { ChatMessage, ModelPolicy, ModelTransport, ModelUsage, StreamChunk } from "./client.js";
-import { isRetryable, withRetry, normalizeBindingError } from "./retryPolicy.js";
-import { SseDecoder } from "./streamDecoder.js";
-import { WorkerError } from "../../gateway/errors.js";
-import type { CreditAttemptRecorder } from "../../credit/invocationRecorder.js";
+import type { ChatMessage, ModelPolicy, ModelTransport, ModelUsage, StreamChunk } from "@/integrations/llm/client.js";
+import { isRetryable, withRetry, normalizeBindingError } from "@/integrations/llm/retryPolicy.js";
+import { SseDecoder } from "@/integrations/llm/streamDecoder.js";
+import { WorkerError } from "@/gateway/errors.js";
+import type { CreditAttemptRecorder } from "@/credit/invocationRecorder.js";
+import { MODELS } from '@/config/models.js';
 
 /** Verified Gateway log shape used for cost settlement (30-credit plan). */
 export interface GatewayLogEntry {
@@ -30,7 +31,7 @@ export interface WorkersAiBinding {
   ): Promise<unknown>;
   /** Most-recent-run Gateway log id. Correlation is verified, never assumed. */
   readonly aiGatewayLogId?: string | null;
-  gateway?(id: string): { getLog(logId: string): Promise<GatewayLogEntry> };
+  gateway?(id: string): { getLog(logId: string): Promise<GatewayLogEntry>; findLog?(invocationId: string): Promise<GatewayLogEntry | null> };
 }
 
 export interface CreditAttemptTracking {
@@ -40,6 +41,8 @@ export interface CreditAttemptTracking {
   executionId: string;
   operationId: string;
   sessionId: string;
+  platform?: string;
+  action?: string;
 }
 
 export interface CloudflareAdapterConfig {
@@ -107,8 +110,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Full-attempt deadline: one timer spans request, headers AND body/stream
- * consumption. The OpenRouter adapter cleared its timer at headers; this one
- * must not. Binding `run()` does not accept an AbortSignal in every runtime,
+ * consumption; the timer remains active after headers. Binding `run()` does
+ * not accept an AbortSignal in every runtime,
  * so the deadline is enforced as a timeout race: the caller observes
  * DOWNSTREAM_TIMEOUT, but upstream inference may continue server-side. If
  * binding cancellation proves unreliable, prefer the Cloudflare-only
@@ -146,6 +149,8 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
           execution_id: config.credit.executionId,
           operation_id: config.credit.operationId,
           session_id: config.credit.sessionId,
+          ...(config.credit.platform ? { platform: config.credit.platform } : {}),
+          ...(config.credit.action ? { action: config.credit.action } : {}),
         },
       },
     };
@@ -182,7 +187,9 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         inputTokens: null,
         outputTokens: null,
         latencyMs: Date.now() - start,
-        logCandidate: readLogCandidate(),
+        // A rejected/timed-out run may leave the binding's previous log ID.
+        // Recover this attempt by invocation metadata, never by that stale ID.
+        logCandidate: null,
         errorKind: classifyError(err),
       });
     } catch {
@@ -225,7 +232,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
           throw failure;
         }
       },
-      { attempts: 3, baseMs: 500 },
+      { attempts: Math.max(1, Math.min(3, Math.floor(policy.transportAttempts ?? 3))), baseMs: 500 },
     );
   }
 
@@ -238,7 +245,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
           max_completion_tokens: policy.maxTokens,
           temperature: policy.temperature,
           stream: false,
-          chat_template_kwargs: { enable_thinking: policy.thinking ?? false },
+          ...(model === MODELS.reasoning_primary ? { chat_template_kwargs: { enable_thinking: policy.thinking ?? false } } : {}),
         },
         policy,
       );
@@ -274,7 +281,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         await recordInvalid();
         throw new WorkerError("INVALID_MODEL_OUTPUT", providerError.slice(0, 200));
       }
-      if (json.finish_reason === "length") {
+      if (json.finish_reason === "length" || json.choices?.[0]?.finish_reason === 'length') {
         await recordInvalid();
         throw new WorkerError("INVALID_MODEL_OUTPUT", "Truncated provider response");
       }
@@ -312,7 +319,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
           max_completion_tokens: policy.maxTokens,
           temperature: policy.temperature,
           stream: true,
-          chat_template_kwargs: { enable_thinking: policy.thinking ?? false },
+          ...(model === MODELS.reasoning_primary ? { chat_template_kwargs: { enable_thinking: policy.thinking ?? false } } : {}),
         },
         policy,
       );
@@ -382,6 +389,8 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
               yield { text: chunk.text };
             }
             if (chunk.usage) usage = chunk.usage;
+            if (chunk.finishReason === 'length') throw new WorkerError('PARTIAL_MODEL_OUTPUT', 'MODEL_OUTPUT_LIMIT');
+            if (chunk.finishReason && chunk.finishReason !== 'stop') throw failAfterText('Provider did not complete the response');
             if (chunk.done) {
               if (usage) yield { usage };
               yield { done: true };
@@ -414,6 +423,7 @@ export function cloudflareTransport(config: CloudflareAdapterConfig): ModelTrans
         await recordTerminal(false, classifyError(failure));
         throw failure;
       } finally {
+        try { await withDeadline(reader.cancel(), 1000); } catch { /* Preserve the original outcome. */ }
         try {
           reader.releaseLock();
         } catch {

@@ -1,131 +1,46 @@
-/**
- * Per-action policy. Values are explicit pre-cutover decisions, not guesses:
- * missing policy disables the action. Units: tokens 1:1 in/out for ceilings;
- * cost tracked separately in usage events.
- */
+import type { ModelPolicy } from '@/integrations/llm/client.js';
+import { MODELS } from '@/config/models.js';
+
+/** Trusted action limits. Product prompts and workflow decisions stay in platform backends. */
 export interface ActionPolicy {
-  /** Total token ceiling reserved at admission. */
-  budgetCapTokens: number;
-  /** Model chain in preference order; empty means model call forbidden. */
-  models: string[];
-  maxOutputTokens: number;
-  temperature: number;
-  /** End-to-end timeout for the admitted execution. */
-  timeoutMs: number;
-  /** SSE time-to-first-token objective (dashboard alert, not a denial). */
-  firstTokenMsSlo: number;
-  /** Feature key resolved against caller entitlements. */
-  featureKey: string;
-  /** Durable sliding-window limit: max admissions per minute per caller. */
-  rateLimitPerMin: number;
+  models: string[]; maxOutputTokens: number; temperature: number; timeoutMs: number;
+  budgetCapTokens: number; rateLimitPerMin: number;
 }
-
-export const POLICY: Record<string, ActionPolicy> = {
-  // Stage F cutover (2026-10-06): every chain is now GLM-4.7 Flash default +
-  // Nemotron-3 bounded fallback. Pre-cutover OpenRouter chains are recorded in
-  // git history, not here. Allowances below are starting values pending the
-  // authorized live probe (reasoning-accounting answer).
-  // Mirrors skillpassport output caps/temperatures (ai-config.ts): chat 500
-  // tokens 0.7 within the 4000-token execution ceiling (spend control).
-  "careerTalentStrategist.chat": {
-    budgetCapTokens: 4000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
-    maxOutputTokens: 500,
-    temperature: 0.7,
-    timeoutMs: 60000,
-    firstTokenMsSlo: 3000,
-    featureKey: "career_ai",
-    rateLimitPerMin: 60,
-  },
-  // Cut over: GLM/Nemotron chain replaces the single-model source mirror.
-  // Handler-overridden 500 tokens (not the profile's 300), temperature 0.3.
-  // Dormant until contracted: manifest keeps it disabled.
-  "careerTalentStrategist.keywords": {
-    budgetCapTokens: 2000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
-    maxOutputTokens: 500,
-    temperature: 0.3,
-    timeoutMs: 60000,
-    firstTokenMsSlo: 3000,
-    featureKey: "career_ai",
-    rateLimitPerMin: 60,
-  },
-  // Cut over: GLM/Nemotron chain replaces the 4-model OpenRouter default
-  // (handler passes no models). 500 tokens, 0.7. Lesson/module reads and the
-  // static getDefaultQuestions fallback stay in Pages. Dormant until contracted.
-  "seniorEducator.suggest": {
-    budgetCapTokens: 3000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
-    maxOutputTokens: 500,
-    temperature: 0.7,
-    timeoutMs: 60000,
-    firstTokenMsSlo: 3000,
-    featureKey: "career_ai",
-    rateLimitPerMin: 30,
-  },
-  // Cut over: GLM/Nemotron chain replaces the single-model source mirror.
-  // 500-token ceiling with per-phase overrides
-  // (opening 150/0.8, exploring 300/0.7, deep_dive 500/0.6 — applied by the
-  // runner within this ceiling). History persistence, role resolution,
-  // generation limits and the legacy SSE adapter stay in Pages. Dormant.
-  "seniorEducator.tutor-chat": {
-    budgetCapTokens: 4000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
-    maxOutputTokens: 500,
-    temperature: 0.7,
-    timeoutMs: 60000,
-    firstTokenMsSlo: 3000,
-    featureKey: "career_ai",
-    rateLimitPerMin: 60,
-  },
-  // Cut over: GLM/Nemotron chain replaces gemini → gpt-4o-mini.
-  // Summary 4000 / quotes 2000 / quiz 3000 / flashcards 3000, temp 0.3.
-  // The 16000-token ceiling covers all four calls
-  // plus planning, settled to actuals. Transcription, cache/records, SRT/VTT
-  // and waitUntil orchestration stay in Pages.
-  "seniorEducator.summarize-video": {
-    budgetCapTokens: 16000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
-    maxOutputTokens: 4000,
-    temperature: 0.3,
-    timeoutMs: 300000,
-    firstTokenMsSlo: 3000,
-    featureKey: "career_ai",
-    rateLimitPerMin: 30,
-  },
-  // Cut over: GLM/Nemotron chain replaces the single-model source mirror.
-  // 2000-token educator override for single-pass
-  // and two-pass final, 800-token silent outline, phase temperature for
-  // single-pass (from the full persisted message count), fixed 0.7 for both
-  // two-pass calls. The 6000-token ceiling covers outline + final + planning.
-  // Educator gating, the 2-use limit, persistence and title generation stay
-  // in Pages. Dormant until contracted.
-  "seniorEducator.generate-material": {
-    budgetCapTokens: 6000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
-    maxOutputTokens: 2000,
-    temperature: 0.7,
-    timeoutMs: 300000,
-    firstTokenMsSlo: 3000,
-    featureKey: "career_ai",
-    rateLimitPerMin: 30,
-  },
-  // Front-door planning policy (pre-cutover decision): cheap deterministic
-  // routing — the plan JSON is small, so 1000 output tokens suffice. The
-  // 48000-token admission ceiling covers planning plus any single enabled
-  // task the door may route to as executors land (v1 executes chat +
-  // keywords; larger tasks need their executor + activation evidence first);
-  // settled to actuals. Per-product entitlement mapping lives in
-  // config/features.ts. Dormant until the full §3.1 gate evidence exists.
-  "orchestrator.assist": {
-    budgetCapTokens: 48000,
-    models: ["@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"],
-    maxOutputTokens: 1000,
-    temperature: 0.3,
-    timeoutMs: 60000,
-    firstTokenMsSlo: 3000,
-    featureKey: "career_ai",
-    rateLimitPerMin: 30,
-  },
-};
-
+function policy(tokens: number, budget: number, temperature: number, rate = 30, timeout = 60000): ActionPolicy {
+  return { models: [MODELS.reasoning_primary, MODELS.reasoning_secondary], maxOutputTokens: tokens, budgetCapTokens: budget, temperature, rateLimitPerMin: rate, timeoutMs: timeout };
+}
+function instruction(tokens: number, budget: number, temperature: number, rate = 30, timeout = 60000): ActionPolicy {
+  return { ...policy(tokens, budget, temperature, rate, timeout), models: [MODELS.instruction_primary] };
+}
+export const POLICY = {
+  'facilitator.chat': instruction(2400, 24000, 0.7),
+  // Keep below the platform's 120s generation deadline, including remote
+  // binding setup and time to the first streamed byte.
+  'facilitator.voice_chat': instruction(1600, 16000, 0.7, 30, 90000),
+  'facilitator.select_mode': instruction(100, 8000, 0, 30, 15000),
+  'facilitator.compress_evidence': instruction(2200, 48000, 0, 30, 120000),
+  'facilitator.worksheet': instruction(8000, 48000, 0.7, 10, 120000),
+  'facilitator.lesson_plan': instruction(5000, 48000, 0.7, 10, 120000),
+  'facilitator.material_outline': instruction(800, 32000, 0.7, 10, 120000),
+  'facilitator.title': instruction(60, 8000, 0.5),
+  'career.chat': policy(500, 4000, 0.7, 5),
+  'career.keywords': policy(500, 2000, 0.3, 60),
+  'facilitator.suggestions': policy(500, 3000, 0.7),
+  'tutor.chat.opening': policy(150, 4000, 0.8, 60),
+  'tutor.chat.exploring': policy(300, 4000, 0.7, 60),
+  'tutor.chat.deep_dive': policy(500, 4000, 0.6, 60),
+  'material.generate.opening': policy(2000, 6000, 0.8, 30, 300000),
+  'material.generate.exploring': policy(2000, 6000, 0.7, 30, 300000),
+  'material.generate.deep_dive': policy(2000, 6000, 0.6, 30, 300000),
+  'material.outline': policy(800, 2000, 0.7, 30, 300000),
+  'material.final': policy(2000, 4000, 0.7, 30, 300000),
+  'video.summary': policy(4000, 6000, 0.3, 30, 300000),
+  'video.quotes': policy(2000, 3000, 0.3, 30, 300000),
+  'video.quiz': policy(3000, 3500, 0.3, 30, 300000),
+  'video.flashcards': policy(3000, 3500, 0.3, 30, 300000),
+  'artifact.evaluate': policy(4096, 64000, 0.2, 10),
+  'core.orchestration': policy(1000, 48000, 0.3),
+} satisfies Record<string, ActionPolicy>;
+export function modelPolicy(value: ActionPolicy): ModelPolicy {
+  return { models: value.models, maxTokens: value.maxOutputTokens, temperature: value.temperature, timeoutMs: value.timeoutMs };
+}

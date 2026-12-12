@@ -1,19 +1,13 @@
-import type { ChatEvent, OrchestratorEvent } from "@rareminds-eym/ai-protocol";
+import type { ChatEvent } from "@rareminds-eym/ai-protocol";
 
 export interface StreamTerminal {
   outcome: "completed" | "failed" | "cancelled";
   usage: { inputTokens: number | null; outputTokens: number | null } | null;
 }
 
-type StreamEvent = ChatEvent | OrchestratorEvent;
+type StreamEvent = ChatEvent;
 
-/**
- * Frames agent event iterables as SSE. Exactly one terminal event per
- * stream; cancellation propagates to the generator. Terminal accounting
- * runs via `onTerminal` exactly once. Persona chat events and front-door
- * events share terminal type names, so one framer serves both contracts —
- * each contract's event shapes stay defined in ai-protocol.
- */
+/** Frames generic execution events as SSE and settles once at the terminal event. */
 export function toSseResponse(
   events: AsyncIterable<StreamEvent>,
   onTerminal: (terminal: StreamTerminal) => void | Promise<void>,

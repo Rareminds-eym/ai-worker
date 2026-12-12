@@ -1,14 +1,40 @@
 import { describe, expect, it, vi } from "vitest";
-import { chatWithFallback, streamWithFallback } from "../src/integrations/llm/runner.js";
-import { handleUsageBatch } from "../src/observability/usageConsumer.js";
-import { reconcile } from "../src/services/reconciliation.js";
-import { finalizeExecution } from "../src/gateway/finalizeExecution.js";
+import { chatWithFallback, streamWithFallback } from "@/integrations/llm/runner.js";
+import { handleUsageBatch } from "@/observability/usageConsumer.js";
+import { reconcile } from "@/services/reconciliation.js";
+import { finalizeExecution } from "@/gateway/finalizeExecution.js";
 import { fakeCredit, fakeStores, fakeTransport } from "./fakes.js";
-import { WorkerError } from "../src/gateway/errors.js";
+import { WorkerError } from "@/gateway/errors.js";
 
 const POLICY = { models: ["m1", "m2"], maxTokens: 50, temperature: 0.5, timeoutMs: 5000 };
 const MSGS = [{ role: "user" as const, content: "hi" }];
 const METER = () => ({ record: (_a: unknown) => undefined }) as never;
+
+describe("terminal credit recovery", () => {
+  it("retries wallet finalization from the terminal outbox without an invocation event", async () => {
+    const stores = fakeStores();
+    await stores.exec.createExecution("exec-1", 1);
+    await finalizeExecution({ execStore: stores.exec, budgetStore: stores.budget, nowMs: () => 2,
+      creditFinisher: { finish: async () => { throw new Error("SSO temporarily unavailable"); } } }, "exec-1", {
+      state: "failed", usage: { inputTokens: null, outputTokens: null, attempts: 0 },
+      requestId: "r", traceId: "t", creditOperationRecordId: "oprec-1",
+    });
+    const [row] = await stores.exec.listUndelivered(10);
+    const sso = fakeCredit();
+    let count = 0;
+    sso.finishCareerOperation = async () => ({ ok: ++count > 1, error: count === 1 ? "PENDING_COST" : undefined });
+    let ack = 0, retry = 0;
+    const consumer = { execStore: stores.exec, nowMs: () => 3, credit: { sso, ai: { run: async () => ({}) } } };
+    const messages = [{ body: { outboxId: row!.id, executionId: "exec-1" }, ack: () => { ack++; }, retry: () => { retry++; } }];
+    await handleUsageBatch(consumer, messages);
+    expect(retry).toBe(1);
+    expect(ack).toBe(0);
+    expect((await stores.exec.getOutbox(row!.id))?.delivered).toBe(0);
+    await handleUsageBatch(consumer, messages);
+    expect(ack).toBe(1);
+    expect((await stores.exec.getOutbox(row!.id))?.delivered).toBe(1);
+  });
+});
 
 function creditEvent(overrides: Record<string, unknown> = {}) {
   return JSON.stringify({

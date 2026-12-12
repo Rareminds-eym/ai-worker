@@ -1,4 +1,4 @@
-import { WorkerError } from "../gateway/errors.js";
+import { WorkerError } from "@/gateway/errors.js";
 
 /**
  * Structural SSO_SERVICE binding surface for the Career AI credit wallet.
@@ -10,10 +10,6 @@ import { WorkerError } from "../gateway/errors.js";
 export interface SsoCreditBinding {
   cancelCareerExecution?(input: {userId: string; executionId: string}): Promise<FinishCareerOperationResult>;
   getCareerCredits(userId: string): Promise<CareerCreditBalance>;
-  beginCareerOperation(input: {
-    userId: string; operationId: string; executionId: string;
-    sessionId: string; action: string; payloadHash: string;
-  }): Promise<BeginCareerOperationResult>;
   registerCareerInvocation(input: {
     operationRecordId: string; invocationId: string; model: string;
   }): Promise<RegisterCareerInvocationResult>;
@@ -31,6 +27,8 @@ export interface SsoCreditBinding {
 }
 
 export interface CareerCreditBalance {
+  scope?: string;
+  reserved_credits?: string;
   ok: boolean;
   error?: string;
   account_id?: string;
@@ -41,26 +39,6 @@ export interface CareerCreditBalance {
   revision?: number;
   active_operation_id?: string | null;
   has_pending_cost?: boolean;
-}
-
-export interface CreditOperationContext {
-  accountId: string;
-  operationRecordId: string;
-  policyId: string;
-}
-
-export interface BeginCareerOperationResult {
-  ok: boolean;
-  error?: string;
-  duplicate?: boolean;
-  account_id?: string;
-  operation_record_id?: string;
-  policy_id?: string;
-  execution_id?: string;
-  revision?: number;
-  active_operation_id?: string;
-  spent_credits?: string;
-  granted_credits?: string;
 }
 
 export interface RegisterCareerInvocationResult {
@@ -92,14 +70,6 @@ export interface FinishCareerOperationResult {
   open_invocations?: number;
 }
 
-function transportFailure(err: unknown): WorkerError {
-  if (err instanceof WorkerError) return err;
-  return new WorkerError(
-    "DEPENDENCY_UNAVAILABLE",
-    `Credit service unreachable: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200),
-  );
-}
-
 /**
  * Timebox every SSO wallet call. Service-binding RPCs have no built-in
  * deadline; a wedged dev registry or stalled SSO would otherwise hang the
@@ -125,58 +95,9 @@ export function timeboxedSso(sso: SsoCreditBinding, timeoutMs: number): SsoCredi
       ? race("cancelCareerExecution", sso.cancelCareerExecution(input))
       : Promise.reject(new WorkerError("DEPENDENCY_UNAVAILABLE", "Cancellation service unavailable")),
     getCareerCredits: (userId) => race("getCareerCredits", sso.getCareerCredits(userId)),
-    beginCareerOperation: (input) => race("beginCareerOperation", sso.beginCareerOperation(input)),
     registerCareerInvocation: (input) => race("registerCareerInvocation", sso.registerCareerInvocation(input)),
     settleCareerInvocation: (input) => race("settleCareerInvocation", sso.settleCareerInvocation(input)),
     finishCareerOperation: (input) => race("finishCareerOperation", sso.finishCareerOperation(input)),
     waiveCareerInvocation: (input) => race("waiveCareerInvocation", sso.waiveCareerInvocation(input)),
-  };
-}
-
-/**
- * Admit one Career turn against the SSO wallet. Returns the durable
- * operation context for invocation tracking. Denials throw typed,
- * non-retryable credit errors; NOTHING may be inferred on denial.
- * Transport failures throw DEPENDENCY_UNAVAILABLE (fail closed).
- */
-export async function beginCreditOperation(
-  sso: SsoCreditBinding,
-  input: {
-    userId: string; operationId: string; executionId: string;
-    sessionId: string; action: string; payloadHash: string;
-  },
-): Promise<CreditOperationContext & { duplicate: boolean }> {
-  let res: BeginCareerOperationResult;
-  try {
-    res = await sso.beginCareerOperation(input);
-  } catch (err) {
-    throw transportFailure(err);
-  }
-  if (!res.ok) {
-    switch (res.error) {
-      case "EXHAUSTED":
-        throw new WorkerError("AI_CREDITS_EXHAUSTED", "You've reached your free Career AI credit limit.");
-      case "IN_PROGRESS":
-        throw new WorkerError("AI_REQUEST_IN_PROGRESS", "A Career AI request is already in progress.");
-      case "PENDING_COST":
-        throw new WorkerError("AI_CREDITS_PENDING", "The previous request is awaiting cost evidence.");
-      case "IDENTITY_CONFLICT":
-        throw new WorkerError("IDEMPOTENCY_CONFLICT", "Operation was already admitted with a different request.");
-      case "NO_POLICY":
-        throw new WorkerError("DEPENDENCY_UNAVAILABLE", "Credit service misconfigured.");
-      case "NO_PRODUCT":
-        throw new WorkerError("INTERNAL_ERROR", "Credit service misconfigured.");
-      default:
-        throw new WorkerError("INTERNAL_ERROR", `Credit admission denied (${res.error ?? "unknown"}).`);
-    }
-  }
-  if (!res.account_id || !res.operation_record_id || !res.policy_id) {
-    throw new WorkerError("INTERNAL_ERROR", "Credit admission returned an incomplete context.");
-  }
-  return {
-    accountId: res.account_id,
-    operationRecordId: res.operation_record_id,
-    policyId: res.policy_id,
-    duplicate: res.duplicate === true,
   };
 }

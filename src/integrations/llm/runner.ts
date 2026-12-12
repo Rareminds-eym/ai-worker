@@ -1,5 +1,5 @@
-import { WorkerError } from "../../gateway/errors.js";
-import type { ChatMessage, Meter, ModelPolicy, ModelTransport, ModelUsage } from "./client.js";
+import { WorkerError } from "@/gateway/errors.js";
+import type { ChatMessage, Meter, ModelPolicy, ModelTransport, ModelUsage } from "@/integrations/llm/client.js";
 
 export interface AttemptOutcome {
   text: string;

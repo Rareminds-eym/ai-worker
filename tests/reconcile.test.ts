@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reconcile } from "../src/services/reconciliation.js";
+import { reconcile } from "@/services/reconciliation.js";
 import { fakeStores } from "./fakes.js";
 
 describe("reconciler", () => {

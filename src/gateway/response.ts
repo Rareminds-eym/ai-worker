@@ -1,5 +1,5 @@
-import { toHttpStatus, WorkerError } from "./errors.js";
-import type { Env } from "../env.js";
+import { toHttpStatus, WorkerError } from "@/gateway/errors.js";
+import type { Env } from "@/env.js";
 
 export function getRequestId(request: Request): string {
   const raw = request.headers.get("X-Request-ID");

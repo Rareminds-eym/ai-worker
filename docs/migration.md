@@ -1,3 +1,7 @@
+> Documentation status (12 December 2026): historical evidence, not current setup instructions. Start with [current architecture and documentation index](README.md). Earlier routes, removed files, test totals and open incidents below reflect their recorded dates.
+
+> Historical record: superseded by the user-approved generic core architecture. See [the 2026-12-08 audit](../../docs/plans/ai-worker-legacy-audit-2026-12-08.md). Persona methods and Worker-owned product prompt packs described below have been retired.
+
 # Migration record — Career Chat vertical slice (v1)
 
 Status: **implemented + locally verified**. Not staged, not activated, no callers flipped.

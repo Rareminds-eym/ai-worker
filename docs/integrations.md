@@ -1,17 +1,34 @@
-# Integrations — owners, scopes, failures
+# Current integrations
 
-All bindings resolve per request (`src/env.ts`); never cached in module
-globals. Secrets are names only — no values in repo.
+Reviewed against source on 12 December 2026. Bindings are resolved per request;
+secrets are configuration names only, never values in documentation.
 
-| External service | Direction | Scope | Failure behavior |
-|---|---|---|---|
-| OpenRouter (`.../v1` base, `src/config/policy.ts` chains) | worker → provider | per-action model chain, output cap, temp, timeout | transient-only retry (429/5xx/timeout); 4xx never retried; typed `INVALID_MODEL_OUTPUT` after bounded repair; placeholder key → typed 400, zero spend |
-| Embedding worker (`EMBEDDING_SERVICE` binding) | worker tool → embedding RPC → pgvector `vector(1536)` | scoped retrieval for matching/curation tasks | `DEPENDENCY_UNAVAILABLE` (retryable, never silent skip) |
-| SkillPassport internal (`POST /api/internal/ai/v1`, HMAC service token + per-user claim) | worker tools → Pages | 7 scoped actions (`attempt:get`, `sections:get`, `stream-questions:get`, `adaptive:get` + attempt linkage, …) | fail-closed nulls (adaptive), `STALE_REVISION` 409 on apply |
-| LTE internal (planned `data` / `apply-evaluation` endpoints) | worker → LTE | submission/rubric reads, validated proposal apply | deferred to cutover — bounded proposal needs no tools today |
-| Usage queue + DLQ (`ai-usage-queue`, `ai-usage-dlq`) | worker → queue consumer | outbox `{outboxId, executionId}`, first-write-wins | send failure never fails finalization (outbox is truth); poison → retry → DLQ alert |
-| GitHub Packages (`@rareminds-eym/ai-protocol` dist) | CI/install → registry | pinned artifact for independent CI | LTE local install 401 without token — vendored 0.20.0 copy only; real install at cutover |
+| Integration | Current route and responsibility | Failure/accounting boundary |
+| --- | --- | --- |
+| Platform AI execution | Backend -> `ai-api#AiService.intelligentCore()` or `POST /v1/ai/execute` | Signed `core/1` action, resource/feature checks, bounded execution and configured billing |
+| Generic orchestration | `AiService.orchestrator()` -> the same dispatcher | Backend-defined `graph/1`; no persona dispatcher or Worker-owned product prompts |
+| Native Cloudflare models | Workers AI binding -> Cloudflare AI Gateway | Registered model policy and verified Gateway evidence for billed calls |
+| OpenRouter core models | Fixed direct OpenRouter chat/audio/embedding endpoints | Billed calls persist invocation identity; unknown cost remains pending; no blind paid retry |
+| Generic embedding infrastructure | `ai-api#EmbeddingService`: text, batch, image, document and read-only capabilities | No database/retrieval or user-wallet allocation logic; durable rate limits and strict vector/model validation |
+| Facilitator text/index embeddings | SkillPassport `FACILITATOR_EMBEDDING_SERVICE` -> `ai-api#EmbeddingService` | Existing platform-funded behavior; no fallback to standalone Worker |
+| Facilitator voice query embedding | Signed `facilitator.voice_embedding` action | Existing user-wallet admission and single-dispatch accounting |
+| Remaining embedding callers | Career, assessment/general endpoints and external indexing retain standalone embedding bindings | Not switched by the Facilitator-only migration; AI Worker itself has no binding to the old Worker |
+| SSO credits | Request-scoped `SSO_SERVICE` -> generic wallet APIs | SSO owns balances, allocations, invocation cost evidence and ledger entries |
+| Durable usage delivery | ExecutionLedger outbox -> `ai-usage-queue` -> consumer/reconciler | Retry evidence delivery, never regenerate inference to settle a bill |
+| Protocol package | `@rareminds-eym/ai-protocol` | Neutral schemas/contracts; provider SDKs, prompts and database clients stay outside |
 
-Provider secrets live only in the worker. Pages holds no AI provider
-credentials after cutover. SSO auth is never replaced with
-`supabase.auth.*`.
+Provider IDs live in [shared model constants](../src/config/models.ts). Providers
+and secrets do not move to browsers. Some unmigrated platform workloads still
+have their own provider paths; a migrated slice does not authorize global secret
+removal. Existing SSO authentication is preserved.
+
+The generic embedding compatibility entrypoint is trusted backend infrastructure,
+not a replacement for signed user-billed action admission. HTTP embedding paths
+require `EMBEDDING_API_KEY`; service-binding RPC is internal. Other products can
+reuse this interface without adding their business rules to the embedding module.
+Current RPC rate buckets are transport-level, not a new per-tenant billing policy.
+
+See [embedding migration](embedding-worker-relocation.md),
+[direct OpenRouter](openrouter-direct.md), [credit integration](facilitator-shared-credit-implementation.md)
+and [operations](operations.md). Source/configuration changes do not establish
+that QA or production deployments have occurred.

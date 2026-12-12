@@ -1,6 +1,6 @@
-import type { IBudgetStore, IExecutionStore, IRateStore } from "../src/services/stores.js";
-import type { ModelTransport, StreamChunk } from "../src/integrations/llm/client.js";
-import type { SsoCreditBinding } from "../src/credit/ssoCreditClient.js";
+import type { IBudgetStore, IExecutionStore, IRateStore } from "@/services/stores.js";
+import type { ModelTransport, StreamChunk } from "@/integrations/llm/client.js";
+import type { SsoCreditBinding } from "@/credit/ssoCreditClient.js";
 
 /** In-memory fakes for store interfaces. SQLite/DO behaviour is covered in dev. */
 export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rate: IRateStore } {
@@ -16,7 +16,13 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
   }>();
   let outboxSeq = 0;
   const budgets = new Map<string, { cap: number; reserved: number; spent: number }>();
+  const graphLeases = new Map<string, { runner: string; until: number }>();
   const exec: IExecutionStore = {
+    claimGraphLease: async (id, runner, now, until) => {
+      if (executions.get(id)?.state !== 'running' || ((graphLeases.get(id)?.until ?? 0) > now && graphLeases.get(id)?.runner !== runner)) return false;
+      graphLeases.set(id, { runner, until }); return true;
+    },
+    releaseGraphLease: async (id, runner) => { if (graphLeases.get(id)?.runner === runner) graphLeases.delete(id); },
     getExecution: async (id) => executions.get(id) ?? null,
     createExecution: async (id, now, owner) => {
       if (!executions.has(id)) {
@@ -92,7 +98,7 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
       return [...executions.values()]
         .filter((r) => r.state === "running" && r.createdAt < cutoffMs)
         .slice(0, limit)
-        .map((r) => ({ id: r.id, createdAt: r.createdAt }));
+        .map((r) => ({ id: r.id, created_at: r.createdAt }));
     },
     recordUsage: async (executionId, event) => {
       if (usage.has(executionId)) return false;
@@ -181,7 +187,7 @@ export function fakeStores(): { exec: IExecutionStore; budget: IBudgetStore; rat
       if (!b) return null;
       b.spent = actual;
       b.reserved = 0;
-      return { spent: b.spent, remaining: Math.max(0, b.cap - b.spent) };
+      return { spent: b.spent, remaining: Math.max(0, b.cap - b.spent), overBudget: b.spent > b.cap };
     },
   };
   const hits = new Map<string, number[]>();
@@ -228,10 +234,6 @@ export function fakeCredit(overrides: Partial<SsoCreditBinding> = {}): SsoCredit
     getCareerCredits: async () => {
       calls.get += 1;
       return { ok: true, granted_credits: "30", spent_credits: "0", remaining_credits: "30", revision: 1 };
-    },
-    beginCareerOperation: async () => {
-      calls.begin += 1;
-      return { ok: true, duplicate: false, account_id: "acct-1", operation_record_id: "oprec-1", policy_id: "pol-1" };
     },
     registerCareerInvocation: async () => {
       calls.register += 1;

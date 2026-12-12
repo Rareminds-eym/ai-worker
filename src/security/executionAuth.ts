@@ -1,4 +1,4 @@
-import { WorkerError } from "../gateway/errors.js";
+import { WorkerError } from "@/gateway/errors.js";
 
 export interface AssertionClaims {
   issuer: string;

@@ -1,0 +1,21 @@
+# Offline runtime tests: no remote AI bindings, secrets or service dependencies.
+name = "ai-api"
+main = "src/index.ts"
+compatibility_date = "2026-06-08"
+compatibility_flags = ["nodejs_compat"]
+
+[[durable_objects.bindings]]
+name = "EXECUTION_LEDGER"
+class_name = "ExecutionLedger"
+[[durable_objects.bindings]]
+name = "BUDGET_LEDGER"
+class_name = "BudgetLedger"
+[[durable_objects.bindings]]
+name = "RATE_LIMITER"
+class_name = "RateLimiter"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ExecutionLedger", "BudgetLedger"]
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RateLimiter"]

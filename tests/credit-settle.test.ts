@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { resolveGatewayCost, statusForOutcome } from "../src/credit/costResolver.js";
-import { createCreditRecorder } from "../src/credit/invocationRecorder.js";
+import { resolveInvocationCost, statusForOutcome } from "@/credit/costResolver.js";
+import { createCreditRecorder } from "@/credit/invocationRecorder.js";
 import { fakeCredit, fakeStores } from "./fakes.js";
 
 function fakeAi(log: unknown, opts: { hang?: boolean } = {}) {
@@ -68,20 +68,20 @@ describe("cost resolver", () => {
 
   it.each([undefined, false])("resolves standard gateway cost with custom_cost=%s", async (custom_cost) => {
     const ai = fakeAi({ id: "log-1", model: "m1", provider: "workers-ai", custom_cost, cost: 0.001, metadata: { invocation_id: "inv-1" } });
-    expect(await resolveGatewayCost(ai as never, "gw", exp, "log-1", { timeoutMs: 500 })).toEqual({
-      state: "resolved", logId: "log-1", cost: "0.001000000000",
+    expect(await resolveInvocationCost(ai as never, "gw", exp, "log-1", { timeoutMs: 500 })).toEqual({
+      state: "resolved", logId: "log-1", cost: "0.001000000000", gatewayMetadata: { invocation_id: "inv-1" },
     });
   });
 
   it("expands exponent-form micro-costs to plain decimals", async () => {
     const ai = fakeAi({ id: "log-1", model: "m1", cost: 4.0596e-7, metadata: { invocation_id: "inv-1" } });
-    expect(await resolveGatewayCost(ai as never, "gw", { invocationId: "inv-1", model: "m1" }, "log-1", { timeoutMs: 500 })).toEqual({
-      state: "resolved", logId: "log-1", cost: "0.000000405960",
+    expect(await resolveInvocationCost(ai as never, "gw", { invocationId: "inv-1", model: "m1" }, "log-1", { timeoutMs: 500 })).toEqual({
+      state: "resolved", logId: "log-1", cost: "0.000000405960", gatewayMetadata: { invocation_id: "inv-1" },
     });
   });
 
   it("holds beyond-precision costs for waiver instead of zeroing", async () => {
-    const { toDecimalCost } = await import("../src/credit/costResolver.js");
+    const { toDecimalCost } = await import("@/credit/costResolver.js");
     expect(toDecimalCost(0.001)).toBe("0.001000000000");
     expect(toDecimalCost(0)).toBe("0.000000000000");
     expect(toDecimalCost(4.0596e-7)).toBe("0.000000405960");
@@ -92,32 +92,32 @@ describe("cost resolver", () => {
 
   it("returns not-found without a candidate", async () => {
     const ai = fakeAi({});
-    expect(await resolveGatewayCost(ai as never, "gw", exp, null, { timeoutMs: 50 })).toEqual({ state: "not-found" });
+    expect(await resolveInvocationCost(ai as never, "gw", exp, null, { timeoutMs: 50 })).toEqual({ state: "not-found" });
   });
 
   it("normalizes a real Gateway float tail to the SSO decimal scale", async () => {
     const ai = fakeAi({id: "l", model: "m1", cost: 0.00004614830000000001, custom_cost: false, metadata: {invocation_id: "inv-1"}});
-    expect(await resolveGatewayCost(ai as never, "gw", exp, "l", {timeoutMs: 100})).toEqual({state: "resolved", logId: "l", cost: "0.000046148300"});
+    expect(await resolveInvocationCost(ai as never, "gw", exp, "l", {timeoutMs: 100})).toEqual({state: "resolved", logId: "l", cost: "0.000046148300", gatewayMetadata: {invocation_id: "inv-1"}});
   });
 
   it("rejects correlation mismatch, identity mismatch and custom cost", async () => {
     const ai = fakeAi({});
-    const mismatch = await resolveGatewayCost(
+    const mismatch = await resolveInvocationCost(
       fakeAi({ id: "l", model: "m1", cost: 1, metadata: { invocation_id: "other" } }) as never,
       "gw", exp, "l", { timeoutMs: 100 },
     );
     expect(mismatch).toMatchObject({ state: "rejected", detail: "GATEWAY_CORRELATION_MISMATCH" });
-    const identity = await resolveGatewayCost(
+    const identity = await resolveInvocationCost(
       fakeAi({ id: "l", model: "other-model", cost: 1, metadata: { invocation_id: "inv-1" } }) as never,
       "gw", exp, "l", { timeoutMs: 100 },
     );
     expect(identity).toMatchObject({ state: "rejected", detail: "GATEWAY_IDENTITY_MISMATCH" });
-    const custom = await resolveGatewayCost(
+    const custom = await resolveInvocationCost(
       fakeAi({ id: "l", model: "m1", cost: 1, custom_cost: 5, metadata: { invocation_id: "inv-1" } }) as never,
       "gw", exp, "l", { timeoutMs: 100 },
     );
     expect(custom).toMatchObject({ state: "rejected", detail: "UNAPPROVED_CUSTOM_COST" });
-    const badCost = await resolveGatewayCost(
+    const badCost = await resolveInvocationCost(
       fakeAi({ id: "l", model: "m1", cost: -2, metadata: { invocation_id: "inv-1" } }) as never,
       "gw", exp, "l", { timeoutMs: 100 },
     );
@@ -127,11 +127,11 @@ describe("cost resolver", () => {
 
   it("throws transient failures for retry instead of resolving", async () => {
     const hanging = fakeAi({}, { hang: true });
-    await expect(resolveGatewayCost(hanging as never, "gw", exp, "l", { timeoutMs: 20 })).rejects.toMatchObject({
+    await expect(resolveInvocationCost(hanging as never, "gw", exp, "l", { timeoutMs: 20 })).rejects.toMatchObject({
       code: "DOWNSTREAM_TIMEOUT",
     });
     const broken = fakeAi(new Error("socket hang up"));
-    await expect(resolveGatewayCost(broken as never, "gw", exp, "l", { timeoutMs: 100 })).rejects.toMatchObject({
+    await expect(resolveInvocationCost(broken as never, "gw", exp, "l", { timeoutMs: 100 })).rejects.toMatchObject({
       code: "DEPENDENCY_UNAVAILABLE",
     });
   });

@@ -3,3 +3,9 @@
 AI_ASSERT_SECRET=dev-only-placeholder-min-32-chars-long-assert
 # AI Gateway ID for Workers AI observability (text generation).
 AI_GATEWAY_ID=dev-gateway-id
+# Native Workers AI uses Cloudflare; OpenRouter calls its direct API. Keys stay server-side.
+CF_ACCOUNT_ID=replace-with-your-cloudflare-account-id
+OPENROUTER_API_KEY=replace-with-your-openrouter-key
+# Required only when authenticated Gateway access is enabled.
+CF_AIG_TOKEN=replace-with-your-gateway-token
+AI_CORE_LTE_ASSERT_SECRET=replace-with-a-unique-server-only-key-at-least-32-characters

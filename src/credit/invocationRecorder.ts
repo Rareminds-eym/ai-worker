@@ -1,8 +1,8 @@
-import { WorkerError } from "../gateway/errors.js";
-import type { IExecutionStore } from "../services/stores.js";
-import type { SsoCreditBinding } from "./ssoCreditClient.js";
-import { resolveGatewayCost, statusForOutcome } from "./costResolver.js";
-import type { WorkersAiBinding } from "../integrations/llm/cloudflareAdapter.js";
+import { WorkerError } from "@/gateway/errors.js";
+import type { IExecutionStore } from "@/services/stores.js";
+import type { SsoCreditBinding } from "@/credit/ssoCreditClient.js";
+import { resolveInvocationCost, statusForOutcome } from "@/credit/costResolver.js";
+import type { WorkersAiBinding } from "@/integrations/llm/cloudflareAdapter.js";
 
 /** Durable credit operation identity, from admission's credit context. */
 export interface CreditOperationRef {
@@ -15,6 +15,13 @@ export interface CreditOperationRef {
 }
 
 export interface CreditInvocationOutcome {
+  embedding?: boolean;
+  mediaKind?: 'transcribe' | 'speak';
+  /** Observed response measurements, not independently reconciled billing evidence. */
+  providerUsage?: { source: 'openrouter-response'; totalTokens: number | null;
+    audioSeconds: number | null; reportedCostUsd: number | null };
+  provider?: 'openrouter';
+  providerRequestId?: string;
   invocationId: string;
   model: string;
   /** True once the provider call was actually issued. */
@@ -232,7 +239,7 @@ export function createCreditRecorder(ref: CreditOperationRef, deps: CreditRecord
       }
       let resolution;
       try {
-        resolution = await resolveGatewayCost(
+        resolution = await resolveInvocationCost(
           deps.ai,
           deps.gatewayId,
           { invocationId: last.id, model: last.model },

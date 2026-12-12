@@ -7,6 +7,7 @@
  */
 
 export interface ExecutionRecord {
+  tenantId?: string;
   id: string;
   state: string;
   result: string | null;
@@ -17,6 +18,7 @@ export interface ExecutionRecord {
 }
 
 export interface ExecutionOwner {
+  tenantId?: string;
   userId: string;
   product: string;
   action: string;
@@ -61,6 +63,8 @@ export interface CreditInvocationRecord {
 }
 
 export interface IExecutionStore {
+  claimGraphLease?(executionId: string, runnerId: string, now: number, until: number): Promise<boolean>;
+  releaseGraphLease?(executionId: string, runnerId: string): Promise<void>;
   getExecution(id: string): Promise<ExecutionRecord | null>;
   createExecution(id: string, now: number, owner?: ExecutionOwner): Promise<void>;
   setTerminal(id: string, state: string, result: string | null, now: number): Promise<void>;
@@ -106,9 +110,12 @@ export interface IRateStore {
 
 /** Wire shape of the ExecutionLedger DO over RPC (all methods cross as promises). */
 interface ExecutionLedgerRpc {
+  claimGraphLease(executionId: string, runnerId: string, now: number, until: number): Promise<boolean>;
+  releaseGraphLease(executionId: string, runnerId: string): Promise<void>;
   getExecution(
     id: string,
   ): Promise<{
+    tenantId?: string;
     id: string;
     state: string;
     result: string | null;
@@ -173,6 +180,8 @@ interface BudgetLedgerRpc {
 export function doExecutionStore(stub: DurableObjectStub): IExecutionStore {
   const rpc = stub as unknown as ExecutionLedgerRpc;
   return {
+    claimGraphLease: (id, runner, now, until) => rpc.claimGraphLease(id, runner, now, until),
+    releaseGraphLease: (id, runner) => rpc.releaseGraphLease(id, runner),
     getExecution: (id) => rpc.getExecution(id),
     createExecution: (id, now, owner) => rpc.createExecution(id, now, owner),
     setTerminal: (id, state, result, now) => rpc.setTerminal(id, state, result, now),

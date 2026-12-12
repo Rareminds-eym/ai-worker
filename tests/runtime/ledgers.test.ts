@@ -7,6 +7,11 @@ import { describe, expect, it } from "vitest";
  * admissions serialize (exactly-once idempotency, capped budgets/rate).
  */
 describe("ledger atomicity under concurrency", () => {
+  it("persists tenant ownership separately from actor and product", async () => {
+    const stub = env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("core-tenant-owner"));
+    await stub.createExecution("tenant-execution", 1, { userId: "same-user", product: "registered-product", action: "intelligentCore.guidance", tenantId: "tenant-a" });
+    expect(await stub.getExecution("tenant-execution")).toMatchObject({ tenantId: "tenant-a", product: "registered-product", userId: "same-user" });
+  });
   it("admits one winner for racing duplicate operations", async () => {
     const stub = env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("race-op"));
     const results = await Promise.all(
@@ -44,19 +49,19 @@ describe("ledger atomicity under concurrency", () => {
 
   it("round-trips execution owners and idempotency identity", async () => {
     const stub = env.EXECUTION_LEDGER.get(env.EXECUTION_LEDGER.idFromName("race-identity"));
-    await stub.createExecution("e-own", 1, { userId: "u-7", product: "lte", action: "seniorEducator.grade-submission" });
+    await stub.createExecution("e-own", 1, { userId: "u-7", product: "lte", action: "intelligentCore.artifact.evaluate" });
     const rec = await stub.getExecution("e-own");
-    expect(rec).toMatchObject({ userId: "u-7", product: "lte", action: "seniorEducator.grade-submission" });
+    expect(rec).toMatchObject({ userId: "u-7", product: "lte", action: "intelligentCore.artifact.evaluate" });
     await stub.putIdempotentOp("op-idem", "e-own", "admitted", {
       actor: "u-7",
-      action: "seniorEducator.grade-submission",
+      action: "intelligentCore.artifact.evaluate",
       payloadHash: "abc123",
     });
     const row = await stub.getIdempotentOp("op-idem");
     expect(row).toMatchObject({
       execution_id: "e-own",
       actor: "u-7",
-      action: "seniorEducator.grade-submission",
+      action: "intelligentCore.artifact.evaluate",
       payload_hash: "abc123",
     });
   });
@@ -68,6 +73,12 @@ describe("ledger atomicity under concurrency", () => {
       Array.from({ length: 20 }, () => stub.checkAndHit("bucket-race", 5, 60000, now)),
     );
     expect(results.filter(Boolean)).toHaveLength(5);
+    // Another RPC stub represents another caller instance using the same durable identity.
+    const otherCaller = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName("race-rate"));
+    expect(await otherCaller.checkAndHit("bucket-race", 5, 60000, now + 59999)).toBe(false);
+    expect(await otherCaller.checkAndHit("other-user", 5, 60000, now)).toBe(true);
+    // Hits expire at the exact sliding-window boundary; rejected attempts did not extend it.
+    expect(await otherCaller.checkAndHit("bucket-race", 5, 60000, now + 60000)).toBe(true);
   });
 
   it("persists terminal state and usage exactly once across replays", async () => {

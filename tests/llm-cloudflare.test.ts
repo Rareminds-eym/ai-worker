@@ -1,15 +1,9 @@
+import { POLICY } from '@/config/policy.js';
 import { describe, expect, it, vi } from "vitest";
-import { cloudflareTransport, type WorkersAiBinding } from "../src/integrations/llm/cloudflareAdapter.js";
-import {
-  CLOUDFLARE_FALLBACK_MODEL,
-  CLOUDFLARE_PRIMARY_MODEL,
-  cloudflarePolicyTable,
-  selectCloudflareModel,
-} from "../src/config/cloudflarePolicy.js";
-import { POLICY } from "../src/config/policy.js";
-import { streamWithFallback } from "../src/integrations/llm/runner.js";
-import type { ChatMessage, ModelPolicy, ModelTransport } from "../src/integrations/llm/client.js";
-import { WorkerError } from "../src/gateway/errors.js";
+import { cloudflareTransport, type WorkersAiBinding } from "@/integrations/llm/cloudflareAdapter.js";
+import { streamWithFallback } from "@/integrations/llm/runner.js";
+import type { ChatMessage, ModelPolicy, ModelTransport } from "@/integrations/llm/client.js";
+import { WorkerError } from "@/gateway/errors.js";
 
 const MESSAGES: ChatMessage[] = [{ role: "user", content: "hi" }];
 const POLICY_10: ModelPolicy = { models: ["m"], maxTokens: 10, temperature: 0, timeoutMs: 1000 };
@@ -41,6 +35,27 @@ async function collect(transport: ModelTransport): Promise<{ texts: string[]; do
 }
 
 describe("cloudflare adapter request shape", () => {
+  it('never attaches a previous invocation log to a timed-out attempt', async () => {
+    const recordOutcome = vi.fn(async () => undefined);
+    const transport = cloudflareTransport({
+      ai: { aiGatewayLogId: 'previous-request-log', run: async () => new Promise(() => {}) },
+      gatewayId: 'gateway', credit: {
+        executionId: 'execution', operationId: 'operation', sessionId: 'session', newInvocationId: () => 'new-invocation',
+        recorder: { registerInvocation: async () => undefined, recordDispatch: async () => undefined,
+          recordOutcome, fallbackGate: async () => undefined },
+      },
+    });
+    await expect(transport.complete('m', MESSAGES, { ...POLICY_10, timeoutMs: 5, transportAttempts: 1 }))
+      .rejects.toMatchObject({ code: 'DOWNSTREAM_TIMEOUT' });
+    expect(recordOutcome).toHaveBeenCalledWith(expect.objectContaining({ invocationId: 'new-invocation',
+      logCandidate: null, errorKind: 'timeout' }));
+  });
+  it('honors a graph single-attempt policy without hidden provider retries', async () => {
+    const run = vi.fn(async () => { throw new WorkerError('DEPENDENCY_UNAVAILABLE', 'temporary'); });
+    const transport = cloudflareTransport({ ai: bindingFake(run) });
+    await expect(transport.complete('m', MESSAGES, { ...POLICY_10, transportAttempts: 1 })).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
   it("sends max_completion_tokens (never max_tokens) with gateway options", async () => {
     const seen: Array<{ model: string; inputs: Record<string, unknown>; options: unknown }> = [];
     const transport = cloudflareTransport({
@@ -50,7 +65,7 @@ describe("cloudflare adapter request shape", () => {
       }),
       gatewayId: "gw-1",
     });
-    const out = await transport.complete(CLOUDFLARE_PRIMARY_MODEL, MESSAGES, POLICY_10);
+    const out = await transport.complete(POLICY['career.chat'].models[0]!, MESSAGES, POLICY_10);
     expect(out.text).toBe("ok");
     expect(out.usage).toEqual({ inputTokens: 5, outputTokens: 2 });
     expect(seen).toHaveLength(1);
@@ -215,30 +230,9 @@ describe("partial-stream failure is never followed by another model", () => {
   });
 });
 
-describe("cloudflare policy mirror", () => {
-  it("swaps chains to GLM/Nemotron while preserving every ceiling", () => {
-    const table = cloudflarePolicyTable(POLICY);
-    expect(Object.keys(table).sort()).toEqual(Object.keys(POLICY).sort());
-    for (const [action, entry] of Object.entries(table)) {
-      const base = POLICY[action];
-      expect(entry.models).toEqual([CLOUDFLARE_PRIMARY_MODEL, CLOUDFLARE_FALLBACK_MODEL]);
-      expect(entry.budgetCapTokens).toBe(base.budgetCapTokens);
-      expect(entry.maxOutputTokens).toBe(base.maxOutputTokens);
-      expect(entry.temperature).toBe(base.temperature);
-      expect(entry.timeoutMs).toBe(base.timeoutMs);
-      expect(entry.featureKey).toBe(base.featureKey);
-      expect(entry.rateLimitPerMin).toBe(base.rateLimitPerMin);
-    }
-  });
-
-  it("selects Nemotron before calling GLM only on context overflow", () => {
-    expect(selectCloudflareModel({ estimatedInputTokens: 4000, outputAllowance: 500 }).modelId).toBe(
-      CLOUDFLARE_PRIMARY_MODEL,
-    );
-    const overflow = selectCloudflareModel({ estimatedInputTokens: 130000, outputAllowance: 8000 });
-    expect(overflow).toMatchObject({ model: "fallback", modelId: CLOUDFLARE_FALLBACK_MODEL, reason: "context-overflow" });
-    expect(() => selectCloudflareModel({ estimatedInputTokens: 300000, outputAllowance: 8000 })).toThrowError(
-      /exceeds the largest/,
-    );
-  });
+it('does not report a token-truncated provider stream as successful completion', async () => {
+  const transport = cloudflareTransport({ ai: bindingFake(async () => sseStream([
+    JSON.stringify({choices:[{delta:{content:'unfinished equation'},finish_reason:'length'}]}), '[DONE]'
+  ])) });
+  await expect(collect(transport)).rejects.toMatchObject({code:'PARTIAL_MODEL_OUTPUT',message:'MODEL_OUTPUT_LIMIT'});
 });

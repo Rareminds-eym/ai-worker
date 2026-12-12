@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { Env } from "../env.js";
+import type { Env } from "@/env.js";
 
 /**
  * Authoritative budget reservations. Totals are token counts (input +

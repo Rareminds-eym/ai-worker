@@ -1,4 +1,4 @@
-import type { IBudgetStore, IExecutionStore } from "../services/stores.js";
+import type { IBudgetStore, IExecutionStore } from "@/services/stores.js";
 
 /** Meter collecting model attempts for one execution. Totals stay honest. */
 export interface UsageMeter {
@@ -95,6 +95,7 @@ export async function finalizeExecution(
      * is left for consumer-side settlement, which retries finish per debit.
      */
     creditOperationRecordId?: string;
+    walletOperationRecordId?: string;
   },
 ): Promise<boolean> {
   const result = outcome.result === undefined ? outcome.state : outcome.result;
@@ -114,7 +115,8 @@ export async function finalizeExecution(
 
   const transitioned = await deps.execStore.transitionTerminal(executionId, outcome.state, result, deps.nowMs());
   if (transitioned) {
-    await attemptCreditFinish(deps, outcome.creditOperationRecordId, outcome.state === "completed" ? "completed" : "cancelled");
+    await attemptCreditFinish(deps, outcome.walletOperationRecordId ? `wallet:${outcome.walletOperationRecordId}` : outcome.creditOperationRecordId,
+      outcome.state === "completed" ? "completed" : "cancelled");
     const now = deps.nowMs();
     const outboxId = await deps.execStore.outboxAppend(
       executionId,
@@ -126,6 +128,8 @@ export async function finalizeExecution(
         inputTokens: outcome.usage.inputTokens,
         outputTokens: outcome.usage.outputTokens,
         attempts: outcome.usage.attempts,
+        creditOperationRecordId: outcome.creditOperationRecordId,
+        walletOperationRecordId: outcome.walletOperationRecordId,
         settledAt: now,
       }),
     );
@@ -164,6 +168,7 @@ export async function finalizeExecution(
           inputTokens: outcome.usage.inputTokens,
           outputTokens: outcome.usage.outputTokens,
           attempts: outcome.usage.attempts,
+          creditOperationRecordId: outcome.creditOperationRecordId,
           settledAt: now,
         }),
       );

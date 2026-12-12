@@ -1,24 +1,27 @@
-import type { SsoCreditBinding } from "./credit/ssoCreditClient.js";
+import type { SsoCreditBinding } from "@/credit/ssoCreditClient.js";
+import type { WalletBinding } from '@/credit/wallet-client.js';
 
 export interface Env {  ENVIRONMENT?: string;
+  AI_CORE_LTE_ASSERT_SECRET?: string;
   ALLOWED_ORIGINS?: string;
-  /** Workers AI binding for text generation (GLM/Nemotron). Required. */
+  /** Workers AI binding for the shared model configuration. Required. */
   AI: Ai;
   /** AI Gateway ID for Workers AI observability. Must belong to the worker's account. */
   AI_GATEWAY_ID?: string;
+  CF_ACCOUNT_ID?: string;
+  CF_AIG_TOKEN?: string;
+  OPENROUTER_API_KEY?: string;
+  /** Optional compatibility HTTP secret; service-binding RPC does not use it. */
+  EMBEDDING_API_KEY?: string;
   /** Shared HMAC secret for Pages-issued execution assertions. */
   AI_ASSERT_SECRET?: string;
   EXECUTION_LEDGER?: DurableObjectNamespace;
   BUDGET_LEDGER?: DurableObjectNamespace;
   RATE_LIMITER?: DurableObjectNamespace;
   USAGE_QUEUE?: Queue;
-  /** Service binding to the existing embedding worker (embedding-api). */
-  EMBEDDING_SERVICE?: {
-    embedText(text: string, taskType?: string): Promise<unknown>;
-  };
   /**
-   * Service binding to the SSO worker (sso-api) for the Career AI credit
-   * wallet. Required for chat; other features never touch it.
+   * Request-scoped SSO binding for shared-wallet actions and legacy Career
+   * reconciliation. Platform-funded actions do not require a customer wallet.
    */
-  SSO_SERVICE?: SsoCreditBinding;
+  SSO_SERVICE?: SsoCreditBinding & Partial<WalletBinding>;
 }

@@ -1,8 +1,9 @@
-import { WorkerError } from "../gateway/errors.js";
-import type { IExecutionStore } from "../services/stores.js";
-import { resolveGatewayCost, statusForOutcome } from "../credit/costResolver.js";
-import type { WorkersAiBinding } from "../integrations/llm/cloudflareAdapter.js";
-import type { SsoCreditBinding } from "../credit/ssoCreditClient.js";
+import { WorkerError } from "@/gateway/errors.js";
+import type { IExecutionStore } from "@/services/stores.js";
+import { resolveInvocationCost, statusForOutcome } from "@/credit/costResolver.js";
+import type { WorkersAiBinding } from "@/integrations/llm/cloudflareAdapter.js";
+import type { SsoCreditBinding } from "@/credit/ssoCreditClient.js";
+import type { WalletBinding } from '@/credit/wallet-client.js';
 
 export interface UsageMessage {
   outboxId: number;
@@ -10,6 +11,8 @@ export interface UsageMessage {
 }
 
 export interface ConsumerDeps {
+  wallet?: WalletBinding;
+  gateway?: { ai: WorkersAiBinding; gatewayId?: string; openRouterApiKey?: string };
   execStore: IExecutionStore;
   nowMs: () => number;
   /**
@@ -79,7 +82,7 @@ function alert(detail: string): void {
 }
 
 /**
- * Queue consumer: legacy aggregate usage persists exactly once per execution
+ * Queue consumer: execution aggregate usage persists exactly once per execution
  * (unchanged); credit invocation events resolve Gateway cost and settle
  * remotely exactly once, then attempt the SSO finish when the worker
  * execution is terminal. Transient failures retry without acknowledgement;
@@ -98,7 +101,91 @@ export async function handleUsageBatch(
       throw new WorkerError("INVALID_INPUT", "Usage message references unknown outbox row");
     }
     const creditEvent = parseCreditEvent(row.event);
+    const trace = JSON.parse(row.event) as Record<string, unknown>;
+    if (trace.kind === 'wallet-admission' || trace.kind === 'wallet-invocation') {
+      if(!deps.wallet)throw new WorkerError('DEPENDENCY_UNAVAILABLE','Shared wallet settlement not wired');
+      const execution=await deps.execStore.getExecution(parsed.executionId);
+      if(trace.kind==='wallet-admission'){
+        if(!execution||execution.state==='running'){message.retry?.();continue;}
+        const receipt=await deps.wallet.beginAiCreditExecution(trace.context as Parameters<WalletBinding['beginAiCreditExecution']>[0]);
+        if(!receipt.ok){
+          if(['EXHAUSTED','NO_FUNDING_POLICY','LEGACY_PENDING','LEGACY_PENDING_COST'].includes(receipt.error??'')){await deps.execStore.markDelivered(parsed.outboxId);message.ack();continue;}
+          message.retry?.();continue;
+        }
+        let final=await deps.wallet.finalizeAiCredits({operationRecordId:receipt.operation_record_id!,noDispatch:true});
+        if(final.error==='DISPATCHED')final=await deps.wallet.finalizeAiCredits({operationRecordId:receipt.operation_record_id!});
+        if(!final.ok){message.retry?.();continue;}
+      }else{
+        if(!deps.gateway||typeof trace.invocationId!=='string'||typeof trace.model!=='string'||typeof trace.operationRecordId!=='string'){
+          throw new WorkerError('DEPENDENCY_UNAVAILABLE','Shared wallet evidence unavailable');
+        }
+        const resolution=await resolveInvocationCost(deps.gateway.ai,deps.gateway.gatewayId,{invocationId:trace.invocationId,model:trace.model,
+          ...(trace.provider==='openrouter'?{provider:'openrouter' as const,providerRequestId:typeof trace.providerRequestId==='string'?trace.providerRequestId:undefined}:{}),
+          ...(trace.ok===true&&trace.embedding===true?{completedEmbedding:true}:{}),
+          ...(trace.ok===true&&(trace.mediaKind==='transcribe'||trace.mediaKind==='speak')?{completedMedia:trace.mediaKind}:{})},
+          typeof trace.logCandidate==='string'?trace.logCandidate:null,{timeoutMs:30000,openRouterApiKey:deps.gateway.openRouterApiKey});
+        if(resolution.state!=='resolved'){
+          if(resolution.state==='rejected')alert(`wallet-cost-rejected invocation=${trace.invocationId} detail=${resolution.detail}`);
+          message.retry?.();continue;
+        }
+        const recorded=await deps.wallet.recordAiCreditInvocation({operationRecordId:trace.operationRecordId,invocationId:trace.invocationId,
+          model:trace.model,transition:'resolved',logId:resolution.logId,costUsd:resolution.cost});
+        if(!recorded.ok){message.retry?.();continue;}
+        await deps.execStore.putPlan(`trace-cost:${trace.invocationId}`,parsed.executionId,JSON.stringify(resolution),String(trace.action),trace.invocationId,deps.nowMs());
+        if(execution&&execution.state!=='running'){
+          const final=await deps.wallet.finalizeAiCredits({operationRecordId:trace.operationRecordId});
+          if(!final.ok){message.retry?.();continue;}
+        }
+      }
+      await deps.execStore.markDelivered(parsed.outboxId);message.ack();continue;
+    }
+    if (trace.kind === 'platform-invocation') {
+      if (trace.stage === 'outcome' && typeof trace.invocationId === 'string' && typeof trace.model === 'string') {
+        // Older audio outbox rows predate mediaKind; preserve their recovery.
+        const mediaKind = trace.mediaKind ?? (trace.action === 'facilitator.transcribe' ? 'transcribe'
+          : trace.action === 'facilitator.speak' ? 'speak' : undefined);
+        const resolution = deps.gateway ? await resolveInvocationCost(deps.gateway.ai, deps.gateway.gatewayId,
+          { invocationId: trace.invocationId, model: trace.model,
+            ...(trace.provider === 'openrouter' ? { provider: 'openrouter' as const,
+              providerRequestId: typeof trace.providerRequestId === 'string' ? trace.providerRequestId : undefined,
+              ...(trace.ok === true && (mediaKind === 'transcribe' || mediaKind === 'speak')
+                ? { completedMedia: mediaKind } : {}) } : {}) },
+          typeof trace.logCandidate === 'string' ? trace.logCandidate : null,
+          { timeoutMs: 30000, openRouterApiKey: deps.gateway.openRouterApiKey }) : { state: 'not-found' as const };
+        if (resolution.state === 'not-found' && deps.nowMs() - Number(trace.recordedAt) < 86400000) {
+          message.retry?.();
+          continue; // Durable outbox/reconciliation owns pending evidence, never substitute zero.
+        }
+        await deps.execStore.putPlan(`trace-cost:${trace.invocationId}`, parsed.executionId,
+          JSON.stringify(resolution), String(trace.action), String(trace.invocationId), deps.nowMs());
+        console.log(JSON.stringify({ kind: 'platform-invocation-cost', executionId: parsed.executionId,
+          invocationId: trace.invocationId, resolution }));
+      }
+      await deps.execStore.markDelivered(parsed.outboxId);
+      message.ack();
+      continue;
+    }
     if (!creditEvent) {
+      // The terminal outbox must also recover wallet finalization when there
+      // were no invocation events (or all of them settled before a crash).
+      const terminal = JSON.parse(row.event) as { creditOperationRecordId?: unknown; walletOperationRecordId?:unknown; state?: unknown };
+      if(typeof terminal.walletOperationRecordId==='string'){
+        if(!deps.wallet)throw new WorkerError('DEPENDENCY_UNAVAILABLE','Shared wallet settlement not wired');
+        let final=await deps.wallet.finalizeAiCredits({operationRecordId:terminal.walletOperationRecordId,noDispatch:terminal.state!=='completed'});
+        if(final.error==='DISPATCHED')final=await deps.wallet.finalizeAiCredits({operationRecordId:terminal.walletOperationRecordId});
+        if(!final.ok){message.retry?.();continue;}
+      }
+      if (typeof terminal.creditOperationRecordId === "string") {
+        if (!deps.credit) throw new WorkerError("DEPENDENCY_UNAVAILABLE", "Credit settlement not wired");
+        const result = await deps.credit.sso.finishCareerOperation({
+          operationRecordId: terminal.creditOperationRecordId,
+          state: terminal.state === "completed" ? "completed" : "cancelled",
+        });
+        if (!result.ok) {
+          if (message.retry) { message.retry(); continue; }
+          throw new WorkerError("DEPENDENCY_UNAVAILABLE", "Credit operation finalization pending");
+        }
+      }
       await deps.execStore.recordUsage(parsed.executionId, row.event, deps.nowMs());
       await deps.execStore.markDelivered(parsed.outboxId);
       message.ack();
@@ -141,7 +228,7 @@ async function settleCreditEvent(
 
   let resolution;
   try {
-    resolution = await resolveGatewayCost(
+    resolution = await resolveInvocationCost(
       wiring.ai,
       wiring.gatewayId,
       { invocationId: evt.invocationId, model: evt.model },
