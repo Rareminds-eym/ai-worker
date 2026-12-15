@@ -13,6 +13,10 @@ function instruction(tokens: number, budget: number, temperature: number, rate =
   return { ...policy(tokens, budget, temperature, rate, timeout), models: [MODELS.instruction_primary] };
 }
 export const POLICY = {
+  'assessment.middle.report': instruction(8000, 128000, 0.1, 10, 120000),
+  'assessment.college.questions': instruction(8192, 64000, 0.7, 10, 120000),
+  'assessment.college.analysis': instruction(32000, 128000, 0.1, 5, 120000),
+  'assessment.college.tracks': instruction(4000, 64000, 0.1, 10, 120000),
   'facilitator.chat': instruction(2400, 24000, 0.7),
   // Keep below the platform's 120s generation deadline, including remote
   // binding setup and time to the first streamed byte.

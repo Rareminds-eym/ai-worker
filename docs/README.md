@@ -1,11 +1,13 @@
 # AI Worker documentation
 
-Current-source review: 12 December 2026. Start here; dated migration logs and
+Current-source review: 15 December 2026. Start here; dated migration logs and
 incident records are evidence, not current setup instructions.
 
 | Document | Purpose | Status |
 | --- | --- | --- |
 | [Integrations](integrations.md) | Current execution, provider, embedding and credit boundaries | Current source/configuration |
+| [College assessment](college-assessment-migration.md) | College questions, analysis, tracks and generic RAG embedding execution | Implemented locally; QA and live acceptance pending |
+| [Grades 6–8 assessment](../../skillpassport/docs/features/middle-school-assessment-ai-worker.md) | Growth Map report inference, platform validation and correction retries | Implemented locally; live/browser acceptance pending |
 | [Generic core decision](adr/0002-generic-core-and-embedding.md) | Generic execution and embedding ownership | Current architectural decision |
 | [Orchestration](intelligent-core-orchestration.md) | Signed backend-defined graphs, checkpoints and recovery limits | Implemented; see release limits |
 | [Embedding relocation](embedding-worker-relocation.md) | Generic embedding API and Facilitator-only caller cutover | Implemented and offline verified; not deployed in this work |
@@ -29,9 +31,10 @@ incident records are evidence, not current setup instructions.
   a fixed fee; verified zero costs zero, missing evidence remains pending.
 - `MODELS.embedding_primary` and 1536 dimensions preserve the existing vector
   contract. No automatic reindexing/model replacement is part of the relocation.
-- Only Facilitator text-query and course-index callers were switched in source.
-  Voice keeps its existing signed billed path. Career and other consumers were
-  not switched. The old Worker therefore cannot yet be retired globally.
+- Facilitator text-query/course-index callers and college assessment RAG queries
+  use generic AI Worker embeddings. Voice keeps its existing signed billed path.
+  Career, school assessment and other consumers retain their existing routes;
+  the old Worker therefore cannot yet be retired globally.
 
 ## Verification and release status
 
