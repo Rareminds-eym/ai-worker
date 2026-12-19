@@ -6,7 +6,7 @@ describe("Workers AI binding error classification", () => {
     const error = new Error(shape === "prefixed" ? "InferenceUpstreamError: internal error" : "internal error");
     if (shape === "named") error.name = "InferenceUpstreamError";
     const normalized = normalizeBindingError(error);
-    expect(normalized).toMatchObject({code: "DEPENDENCY_UNAVAILABLE"});
+    expect(normalized).toMatchObject({code: "DEPENDENCY_UNAVAILABLE", message: "Cloudflare AI inference is temporarily unavailable. Please retry shortly."});
     expect(isRetryable(normalized)).toBe(true);
   });
   it("preserves unrelated errors", () => {

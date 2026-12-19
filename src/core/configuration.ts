@@ -11,6 +11,19 @@ const SKILLPASSPORT_PRODUCT_ID = '912d5049-e195-46e9-a319-49e3502bf7e7';
 export function corePlatforms(secret: string, lteSecret = ""): CorePlatform[] {
   const policy = POLICY["career.chat"]!;
   const actions: CorePlatform['actions'][number][] = [];
+  {
+    const value = POLICY['assessment.middle.report'];
+    actions.push({ action: 'assessment.middle.report', version: '1', mode: 'response', featureKey: 'assessment.middle',
+      promptId: 'skillpassport.assessment.middle.report', promptVersion: '1', billingProfile: 'platform_funded',
+      maxInputChars: 200000, tokenBudget: value.budgetCapTokens, rateLimitPerMinute: value.rateLimitPerMin, model: modelPolicy(value) });
+  }
+  for (const key of ['assessment.college.questions', 'assessment.college.analysis', 'assessment.college.tracks'] as const) {
+    const value = POLICY[key];
+    actions.push({ action: key, version: '1', mode: 'response', featureKey: 'assessment.college',
+      promptId: `skillpassport.${key}`, promptVersion: '1', billingProfile: 'platform_funded',
+      maxInputChars: 200000, tokenBudget: value.budgetCapTokens, rateLimitPerMinute: value.rateLimitPerMin,
+      model: modelPolicy(value) });
+  }
   actions.push({action:'facilitator.voice_embedding',embedding:true,version:'1',mode:'response',featureKey:'career_ai',
     promptId:'skillpassport.facilitator.voice_embedding',promptVersion:'1',billingProfile:'shared_wallet',walletProductId:SKILLPASSPORT_PRODUCT_ID,
     maxInputChars:9000,tokenBudget:4096,rateLimitPerMinute:10,

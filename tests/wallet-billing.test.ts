@@ -6,6 +6,27 @@ import type {WalletBinding} from '@/credit/wallet-client.js';
 import {MODELS} from '@/config/models.js';
 import {WorkerError} from '@/gateway/errors.js';
 const record='11111111-1111-4111-8111-111111111111';
+it.each([0,0.001])('recovers a failed dispatch with delayed verified cost %s without releasing an unknown hold',async cost=>{
+ const s=setup();
+ await s.stores.exec.createExecution('execution',1,{userId:'u',product:'skillpassport',action:'a'});
+ const admission=await coreBillingRouter(s.deps).admit({platform:'skillpassport',profile:'shared_wallet',userId:'u',operationId:'op',executionId:'execution',sessionId:'s',action:'a',payloadHash:'h',wallet:{productId:'p',featureKey:'f'}});
+ s.ai.run.mockRejectedValue(new Error('transport failed without acknowledgement'));
+ await expect(admission.transport.complete(MODELS.instruction_primary,[{role:'user',content:'hi'}],{models:[MODELS.instruction_primary],maxTokens:10,temperature:0,timeoutMs:1000})).rejects.toBeDefined();
+ await s.stores.exec.transitionTerminal('execution','failed',null,2);
+ const rows=await s.stores.exec.listUndelivered(20);
+ const events=await Promise.all(rows.map(r=>s.stores.exec.getOutbox(r.id)));
+ const index=events.findIndex(r=>r&&JSON.parse(r.event).kind==='wallet-invocation');
+ const row=events[index]!;
+ const event=JSON.parse(row.event);
+ let evidence=false;
+ const ai={run:s.ai.run,gateway:()=>({getLog:async()=>{throw new Error('no candidate');},findLog:async()=>evidence?{id:'recovered-log',model:event.model,cost,metadata:{invocation_id:event.invocationId}}:null})};
+ const consume=async()=>{const ack=vi.fn(),retry=vi.fn();await handleUsageBatch({execStore:s.stores.exec,nowMs:()=>3,wallet:s.wallet,gateway:{ai,gatewayId:'gateway'}},[{body:{outboxId:rows[index].id,executionId:'execution'},ack,retry}]);return {ack,retry};};
+ const pending=await consume();expect(pending.retry).toHaveBeenCalledOnce();expect(pending.ack).not.toHaveBeenCalled();expect(s.charged).toBe(false);
+ expect(s.wallet.recordAiCreditInvocation).not.toHaveBeenCalledWith(expect.objectContaining({transition:'resolved'}));
+ evidence=true;const recovered=await consume();expect(recovered.ack).toHaveBeenCalledOnce();expect(s.charged).toBe(true);
+ expect(s.wallet.recordAiCreditInvocation).toHaveBeenCalledWith(expect.objectContaining({transition:'resolved',costUsd:cost.toFixed(12),logId:'recovered-log'}));
+ expect(s.ai.run).toHaveBeenCalledTimes(1);
+});
 function setup(){
  const stores=fakeStores();let invocation='';let resolved=false;let charged=false;
  const wallet:WalletBinding={beginAiCreditExecution:vi.fn(async()=>({ok:true,operation_record_id:record})),
