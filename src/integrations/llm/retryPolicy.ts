@@ -9,7 +9,7 @@ export interface RetryPolicy {
 export function normalizeBindingError(err: unknown): unknown {
   if (err instanceof WorkerError) return err;
   if (err instanceof Error && (err.name === "InferenceUpstreamError" || err.message.startsWith("InferenceUpstreamError:"))) {
-    return new WorkerError("DEPENDENCY_UNAVAILABLE", "Cloudflare AI is temporarily unavailable. Please try again once usage has settled.");
+    return new WorkerError("DEPENDENCY_UNAVAILABLE", "Cloudflare AI inference is temporarily unavailable. Please retry shortly.");
   }
   return err;
 }
