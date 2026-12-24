@@ -1,19 +1,101 @@
 # AI Worker — Intelligent Core (`ai-api`)
 
-`ai-api` is a generic, governed AI execution service for platform backends.
-Callers send **signed, bounded** execution requests; this
-worker verifies identity, enforces budgets/rate limits/idempotency, runs the
-model, accounts every token/credit durably, and settles billing asynchronously.
+> Generic, governed AI execution service for platform backends
 
-Business prompts, user/resource authorization, context assembly (RAG,
-profiles), conversation persistence, and applying results belong to the calling
-platform. This worker contains **no** persona logic, product prompt packs, or
-application database access — prompts cannot register platforms, grant access,
-choose arbitrary tools/models, or change billing.
+[![License](https://img.shields.io/badge/license-Proprietary-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.1.0-green.svg)](package.json)
+[![Status](https://img.shields.io/badge/status-Development-yellow.svg)](docs/operations.md)
 
----
+## Overview
 
-## Architecture at a glance
+`ai-api` provides signed, governed model execution to platform backends. Callers send **signed, bounded** execution requests; this worker verifies identity, enforces budgets/rate limits/idempotency, runs the model, accounts every token/credit durably, and settles billing asynchronously.
+
+Business prompts, user/resource authorization, context assembly, conversation persistence, and applying results belong to the calling platform. This worker contains **no** persona logic, product prompt packs, or application database access — prompts cannot register platforms, grant access, choose arbitrary tools/models, or change billing.
+
+### Key Features
+
+- 🔐 **Signed Execution** - HMAC-bound `core/1` requests (actor, tenant, product, action, operation, session, input hash)
+- 🧾 **Durable Accounting** - SQLite Durable Object ledgers for executions, budgets, rate limits, and credit invocations
+- 💳 **Wallet Billing** - Provisional holds with verified-cost settlement; missing evidence stays pending, never guessed
+- 🌊 **Streaming & Graphs** - SSE streaming plus bounded multi-step graph execution with leases and checkpoints
+- 🧬 **Embeddings Service** - Text/batch/image/document embeddings over RPC and compat HTTP
+- 🔁 **Self-Healing Delivery** - Transactional outbox + queue consumer + cron reconciliation (never replays inference)
+
+## Quick Start
+
+### Run locally
+
+1. **Install** - `npm install` (the protocol package resolves from the sibling workspace package)
+2. **Configure** - Copy `.dev.vars.example` to `.dev.vars` and fill in local values (see [Developer Setup](#developer-setup))
+3. **Start worker** - `npm run dev` (Wrangler dev on port 9025; identity/wallet service alongside for wallet paths)
+4. **Verify** - `GET http://localhost:9025/health` returns `{ service: "ai-api", status: "ok" }`
+
+### Execute a request
+
+1. **Bind** - Call `AiService` over a Cloudflare service binding, or `POST /v1/ai/execute` over HTTP
+2. **Sign** - Attach the platform HMAC assertion for the exact canonical input
+3. **Send** - One `core/1` request: prompt + history + evidence + message, one `operationId` per turn
+4. **Consume** - Stream `delta` events until `completed`/`failed`; apply and persist results in your own systems
+
+### Deploy
+
+1. **Configure** - Confirm bindings, queues, cron, and secrets in [Configuration Reference](#configuration-reference)
+2. **Dry-run** - `npx wrangler deploy --dry-run` (validates config and bundles — deploys nothing)
+3. **Deploy** - `npm run deploy` (gated release action; see [Deployment](#deployment))
+
+## Technology Stack
+
+### Runtime
+- Cloudflare Workers (TypeScript, strict mode, `nodejs_compat`)
+- Wrangler 4 for local dev and deployment
+- Zod + `@rareminds-eym/ai-protocol` (`core/1`) contracts
+
+### AI & Model Access
+- Cloudflare Workers AI via AI Gateway (native text models)
+- OpenRouter direct API (speech and embeddings)
+- Cloudflare AI Gateway for native-model observability/evidence
+
+### Data & Messaging
+- Durable Objects with SQLite storage (ExecutionLedger, BudgetLedger, RateLimiter)
+- Cloudflare Queues (`ai-usage-queue` + DLQ) for async settlement
+
+### Infrastructure
+- Cloudflare Cron (`*/15`) reconciliation sweep
+- Vitest (unit + pool-workers runtime tests)
+
+## Developer Setup
+
+**Prerequisites:** Node.js >= 18, Wrangler 4. The protocol dependency
+(`@rareminds-eym/ai-protocol`) resolves from the sibling workspace package
+(`file:../skill-echosystem-packages/ai-protocol`) — no registry token needed.
+
+```ini
+# .dev.vars (copy from .dev.vars.example; never commit real credentials)
+AI_SERVICE_SECRET=...          # HMAC for platform assertions (per-platform variants)
+AI_GATEWAY_ID=...              # Workers AI gateway (native observability)
+CF_ACCOUNT_ID=...              # Account for Gateway evidence reads
+CF_AIG_TOKEN=...               # Gateway log access (evidence resolution)
+OPENROUTER_API_KEY=...         # Direct OpenRouter calls (audio/embeddings)
+EMBEDDING_API_KEY=...          # Compat HTTP embedding auth only (RPC does not use it)
+```
+
+**Local topology:** run the identity/wallet service alongside for wallet-funded
+paths (`wrangler dev` on its own port, bound here as `SSO_SERVICE`). Platform-funded
+paths and embeddings work without it. Local dev uses `.dev.vars`; `wrangler.toml`
+`[vars]` holds only non-secret defaults (`ENVIRONMENT`, `ALLOWED_ORIGINS`).
+
+### Available Scripts
+
+| Script | Purpose |
+| --- | --- |
+| `npm run dev` | Local Wrangler dev server (port 9025, main `wrangler.toml`) |
+| `npm run deploy` | Deploy production (`wrangler.toml`, gated release action) |
+| `npm run deploy:dev` / `deploy:qa` | Deploy dev/QA configs (`wrangler.dev.toml` / `wrangler.qa.toml`) |
+| `npm run type-check` | `tsc --noEmit` |
+| `npm test` | Unit test suite (Vitest) |
+| `npm run test:runtime` | Durable Object runtime tests (pool-workers, fake inference) |
+
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -50,21 +132,12 @@ flowchart LR
 
 **Design principles**
 
-- **Platform owns context, worker owns execution.** System prompts, history,
-  and evidence are assembled by the caller and frozen into the turn; the worker
-  only verifies, bounds, executes, and accounts.
-- **Exactly-once money, at-most-once model calls.** Idempotency keys, graph
-  leases, and guarded terminal transitions prevent duplicate admission,
-  duplicate dispatch, and duplicate settlement.
-- **Durable before visible.** Budget settlement precedes the terminal
-  transition; usage events land in an outbox before queue delivery, so a crash
-  at any point is recoverable by the reconciler — never by re-running the model.
-- **Fail closed.** Missing evidence stays *pending* (never priced at zero);
-  missing bindings or failed authorization deny before any spend.
+- **Platform owns context, worker owns execution.** System prompts, history, and evidence are assembled by the caller and frozen into the turn; the worker only verifies, bounds, executes, and accounts.
+- **Exactly-once money, at-most-once model calls.** Idempotency keys, graph leases, and guarded terminal transitions prevent duplicate admission, duplicate dispatch, and duplicate settlement.
+- **Durable before visible.** Budget settlement precedes the terminal transition; usage events land in an outbox before queue delivery, so a crash at any point is recoverable by the reconciler — never by re-running the model.
+- **Fail closed.** Missing evidence stays *pending* (never priced at zero); missing bindings or failed authorization deny before any spend.
 
----
-
-## Request lifecycle
+### Request Lifecycle
 
 ```mermaid
 sequenceDiagram
@@ -72,7 +145,7 @@ sequenceDiagram
     participant W as ai-api core
     participant DO as Durable Objects
     participant M as Model provider
-    participant S as SSO wallet
+    participant S as Identity/wallet service
 
     C->>W: signed core/1 request (assertion + input hash)
     W->>W: verify assertion, platform/action registry, feature entitlement
@@ -85,49 +158,23 @@ sequenceDiagram
     W->>M: model call (stream or response, bounded)
     W->>DO: credit invocation: outcome-recorded (tokens, latency, log candidate)
     W->>DO: budget settle (actual tokens) -> terminal transition -> outbox append
-    W->>Q: queue consumer: resolve verified cost, settle SSO wallet, mark delivered
+    W->>Q: queue consumer: resolve verified cost, settle wallet, mark delivered
     Note over W,Q: cron reconciler redelivers outbox, flags stuck/stale work
 ```
 
-Key properties of this flow:
+Key properties: admission (rate limit, idempotency, wallet, budget) completes **before the first model call**; graph execution adds a 30 s lease with heartbeat and per-step checkpoints so a crashed runner resumes without re-dispatching paid steps; status/cancel are separate owner-checked controls.
 
-- **Admission before spend:** rate limit, idempotency claim, wallet admission,
-  and budget reservation all happen before the first model call.
-- **Graphs** (orchestration) add a 30 s lease with heartbeat and per-step
-  `dispatch:` / `result:` checkpoints in the plans store, so a crashed runner
-  resumes without re-dispatching paid steps.
-- **Status/cancel** (`getExecutionStatus`, `cancelExecution`) are separate,
-  ownership-checked controls bound to the execution's actor/product/tenant.
-
----
-
-## Platform integration model
+### Platform Integration Model
 
 Any trusted backend integrates the same way — there is no per-caller code path:
 
-- **Transport:** service-binding RPC (`AiService`) as the primary path, or
-  signed HTTP (`POST /v1/ai/execute`).
-- **Trust:** each platform registers with its own HMAC assertion secret and
-  issuer. The assertion binds actor, tenant, product, action, operation,
-  session, and a hash of the canonical input, plus the required feature
-  entitlement.
-- **Caller supplies:** system prompt, conversation history, timestamped
-  evidence (treated as data, never instructions), the current message, and
-  optional generation hints (bounded output cap / temperature only — never
-  the provider model).
-- **Worker returns:** streamed deltas with terminal completed/failed events,
-  or a bounded response. Structured actions validate output against their
-  registered schema before it leaves the worker.
-- **Controls:** status and cancel are owner-checked against the stored
-  execution ownership (actor/product/tenant).
-- **Billing profiles:** wallet-funded actions reserve and settle through the
-  identity/wallet service binding; platform-funded actions record usage and
-  cost evidence only. Applying results and persisting domain data is always
-  the caller's responsibility.
+- **Transport:** service-binding RPC (`AiService`) as the primary path, or signed HTTP (`POST /v1/ai/execute`).
+- **Trust:** each platform registers with its own HMAC assertion secret and issuer; the assertion binds actor, tenant, product, action, operation, session, and a hash of the canonical input, plus the required feature entitlement.
+- **Caller supplies:** system prompt, conversation history, timestamped evidence (treated as data, never instructions), the current message, and optional generation hints (bounded output cap / temperature only — never the provider model).
+- **Worker returns:** streamed deltas with terminal completed/failed events, or a bounded response. Structured actions validate output against their registered schema before it leaves the worker.
+- **Billing profiles:** wallet-funded actions reserve and settle through the identity/wallet service binding; platform-funded actions record usage and cost evidence only. Applying results and persisting domain data is always the caller's responsibility.
 
----
-
-## Public surface
+## Public Surface
 
 **RPC — `AiService` (`AI_SERVICE=ai-api#AiService`)**
 
@@ -144,20 +191,15 @@ Any trusted backend integrates the same way — there is no per-caller code path
 | --- | --- |
 | `POST /v1/ai/execute` | Signed HTTP adapter over the same core |
 | `GET /health`, `GET /` | Liveness only (no inference) |
-| `/embeddings/text|batch-text|image|doc` | Embedding compatibility HTTP paths (key-gated, fail closed) |
+| `/embeddings/text\|batch-text\|image\|doc` | Embedding compatibility HTTP paths (key-gated, fail closed) |
 
-**RPC — `EmbeddingService`:** `embedText`, `embedTexts`, `embedImage`,
-`embedDoc`, `getCapabilities` (no provider call).
+**RPC — `EmbeddingService`:** `embedText`, `embedTexts`, `embedImage`, `embedDoc`, `getCapabilities` (no provider call).
 
-All helpers are **request-scoped** — bindings and per-request stores are never
-cached in module globals (Cloudflare request-scoped RPC rule).
-
----
+All helpers are **request-scoped** — bindings and per-request stores are never cached in module globals (Cloudflare request-scoped RPC rule).
 
 ## Capabilities
 
-Registered in `src/core/configuration.ts`; limits in `src/config/policy.ts`;
-model IDs only in `src/config/models.ts`.
+Registered in `src/core/configuration.ts`; limits in `src/config/policy.ts`; model IDs only in `src/config/models.ts`.
 
 | Group | Kind | Billing |
 | --- | --- | --- |
@@ -168,31 +210,13 @@ model IDs only in `src/config/models.ts`.
 | Graph orchestration | Bounded multi-step execution with checkpoints and leases (≤2 steps in current registration) | Per action registration |
 | Evaluation / extraction | Schema-validated structured evaluation outputs | Per action registration |
 
-**Models (capability constants):** `instruction_primary` / `reasoning_primary` =
-Cloudflare-hosted GLM-4.7-Flash (`@cf/zai-org/glm-4.7-flash`, via Workers AI +
-AI Gateway); `reasoning_secondary` = Gemma 4 26B A4B; speech-to-text =
-OpenRouter Whisper Large V3 Turbo; text-to-speech = OpenRouter Fish Audio
-S2.1 Pro Free (official Sarah voice, MP3); embeddings = Gemini Embedding 2
-Preview via direct OpenRouter. Audio bounds: 8 MiB in / 24 MiB out, speech text
-≤ 4,000 chars per part, 60 s provider deadline; speech audio is **not**
-persisted in SQLite, and repeated speech operations return the ledger pointer
-instead of a second provider call. Media on ordinary text actions and media
-graph steps are rejected.
+**Models (capability constants):** `instruction_primary` / `reasoning_primary` = Cloudflare-hosted GLM-4.7-Flash (`@cf/zai-org/glm-4.7-flash`, via Workers AI + AI Gateway); `reasoning_secondary` = Gemma 4 26B A4B; speech-to-text = OpenRouter Whisper Large V3 Turbo; text-to-speech = OpenRouter Fish Audio S2.1 Pro Free (official Sarah voice, MP3); embeddings = Gemini Embedding 2 Preview via direct OpenRouter. Audio bounds: 8 MiB in / 24 MiB out, speech text ≤ 4,000 chars per part, 60 s provider deadline; speech audio is **not** persisted in SQLite, and repeated speech operations return the ledger pointer instead of a second provider call. Media on ordinary text actions and media graph steps are rejected.
 
----
+## Durable Objects (State)
 
-## Durable Objects (state)
+Three **SQLite-backed** Durable Objects (`src/state/`), wired through thin RPC wrappers in `src/services/stores.ts`. Core logic depends on the store interfaces (`IExecutionStore`, `IBudgetStore`, `IRateStore`), never on stubs directly — so admission/settlement are unit-testable with fakes.
 
-Three **SQLite-backed** Durable Objects (`src/state/`), wired through thin RPC
-wrappers in `src/services/stores.ts`. Core logic depends on the store
-interfaces (`IExecutionStore`, `IBudgetStore`, `IRateStore`), never on stubs
-directly — so admission/settlement are unit-testable with fakes.
-
-Each ledger is a **single global instance** (`idFromName("v1")`; embeddings use
-a separate `embedding-v1` RateLimiter instance). That serialization is the
-correctness mechanism — atomic conditional writes (reserve-if-under-cap,
-finalize-only-if-running, insert-or-ignore idempotency) that KV and per-isolate
-memory cannot provide. KV is deliberately **not used anywhere** in this worker.
+Each ledger is a **single global instance** (`idFromName("v1")`; embeddings use a separate `embedding-v1` RateLimiter instance). That serialization is the correctness mechanism — atomic conditional writes (reserve-if-under-cap, finalize-only-if-running, insert-or-ignore idempotency) that KV and per-isolate memory cannot provide. KV is deliberately **not used anywhere** in this worker.
 
 | Object | Tables | Responsibility |
 | --- | --- | --- |
@@ -206,65 +230,23 @@ memory cannot provide. KV is deliberately **not used anywhere** in this worker.
 | `BudgetLedger` | `budgets` | Per-execution token cap/reserved/spent. `reserve()` is one guarded UPDATE; `settle()` records actual spend and an explicit over-budget flag (never clamped) |
 | `RateLimiter` | `hits` | Sliding-window limiter (prune-on-check, indexed by bucket+ts). Core buckets are per platform/tenant/user/action; embedding buckets are namespaced per caller/endpoint |
 
-> **Known limitation:** ledger rows are append-only today — there is no
-> retention/purge sweep yet (except rate-limit hit pruning and lease release).
-> A bounded purge (delivered outbox, then terminal executions with their
-> idempotency/plans/credit rows after a retention window) is future work; the
-> single-instance design is also the scaling ceiling if traffic outgrows it.
+> **Known limitation:** ledger rows are append-only today — there is no retention/purge sweep yet (except rate-limit hit pruning and lease release). A bounded purge (delivered outbox, then terminal executions with their idempotency/plans/credit rows after a retention window) is future work; the single-instance design is also the scaling ceiling if traffic outgrows it.
 
----
+## Billing & Settlement
 
-## Billing & settlement
-
-- **Wallet-funded actions:** the authenticated end user (from the signed
-  assertion) is billed from the shared wallet (`ai_shared` scope) held by the
-  identity/wallet service — the worker itself stores no balances. Admission
-  takes a provisional 1-credit hold; verified final cost expands the hold
-  atomically at settlement (inside the 180 s evidence window). Insufficient
-  funds keep accounting *pending* — never overdrawn, never silently zeroed.
+- **Wallet-funded actions:** the authenticated end user (from the signed assertion) is billed from the shared wallet (`ai_shared` scope) held by the identity/wallet service — the worker itself stores no balances. Admission takes a provisional 1-credit hold; verified final cost expands the hold atomically at settlement (inside the 180 s evidence window). Insufficient funds keep accounting *pending* — never overdrawn, never silently zeroed.
 - **Platform-funded** actions record usage/cost evidence but debit no wallet.
-- **Evidence:** native Cloudflare models settle from AI Gateway logs;
-  OpenRouter calls settle from direct provider generation records. Missing
-  evidence stays pending for queue/cron recovery (up to 24 h), then records an
-  unresolved result — cost is never guessed.
-- **Async settlement:** execution finalization writes the outbox row first;
-  the queue consumer (`src/observability/usageConsumer.ts`) resolves cost,
-  settles the SSO wallet exactly once (deduped via `usage_events`), and marks
-  delivery. The `*/15` cron reconciler redelivers undelivered outbox rows,
-  alerts stuck `running` executions, and flags stale dispatched invocations —
-  it never replays model work or settles by guess.
-- Model success does **not** authorize an application database write; applying
-  results is the caller's responsibility.
+- **Evidence:** native Cloudflare models settle from AI Gateway logs; OpenRouter calls settle from direct provider generation records. Missing evidence stays pending for queue/cron recovery (up to 24 h), then records an unresolved result — cost is never guessed.
+- **Async settlement:** execution finalization writes the outbox row first; the queue consumer (`src/observability/usageConsumer.ts`) resolves cost, settles the wallet exactly once (deduped via `usage_events`), and marks delivery. The `*/15` cron reconciler redelivers undelivered outbox rows, alerts stuck `running` executions, and flags stale dispatched invocations — it never replays model work or settles by guess.
+- Model success does **not** authorize an application database write; applying results is the caller's responsibility.
 
----
+## Configuration Reference
 
-## Security model
-
-- **Signed assertions:** every execution carries an HMAC assertion verified
-  against the platform's own secret (issuer/audience separation per platform).
-  Verification binds actor, tenant, product, action, operation,
-  session, and a hash of the canonical input — any mismatch is denied before
-  admission.
-- **Registry-bound actions:** platform/action/model/output-schema/billing are
-  trusted worker configuration. Generation hints from callers can only lower
-  output caps or pick a bounded temperature — never the provider model.
-- **Owner controls:** status/cancel re-authorize against the execution's
-  stored owner (user/product/tenant) and drive wallet finalization correctly
-  for dispatched vs undispatched work.
-- **Evidence freshness:** evidence items with future/expired timestamps are
-  rejected; evidence is passed to the model explicitly as *data, not
-  instructions*, after the guardrail system message (`src/core/prompt.ts`).
-- **Schema-validated outputs:** structured actions (suggestions, embeddings,
-  artifact evaluation) parse through Zod/protocol schemas; provider-reported
-  length stops remain incomplete executions (platform may continue under its
-  own bounded policy — the worker never auto-retries inference).
-
----
-
-## Bindings & configuration
-
-Defined in `wrangler.toml` (worker name `ai-api` — must match callers'
-`AI_SERVICE` binding):
+Defined per environment, mirroring the platform apps' three-file pattern —
+`wrangler.toml` (production, `ai-api`), `wrangler.dev.toml` (development,
+`ai-api-dev`), `wrangler.qa.toml` (QA, `ai-api-qa`). Worker name, `ENVIRONMENT`,
+`ALLOWED_ORIGINS`, SSO service name, and queue names are suffixed per
+environment; DO bindings/migrations, cron, and secrets are identical:
 
 | Binding | Type | Purpose |
 | --- | --- | --- |
@@ -272,15 +254,6 @@ Defined in `wrangler.toml` (worker name `ai-api` — must match callers'
 | `AI` | Workers AI | Native model execution |
 | `USAGE_QUEUE` | Queues (producer + consumer, DLQ `ai-usage-dlq`) | Async settlement delivery |
 | `SSO_SERVICE` | Service binding → `sso-api#SsoWorker` | Shared-wallet reserve/finalize, credit reads |
-
-Secrets/vars (values in `.dev.vars` locally / dashboard secrets in prod —
-never committed): per-platform assertion secrets (`AI_ASSERT_SECRET` and
-additional platform variants), `OPENROUTER_API_KEY`, `CF_ACCOUNT_ID`,
-`AI_GATEWAY_ID`, `CF_AIG_TOKEN`, `EMBEDDING_API_KEY` (compat HTTP only),
-`ALLOWED_ORIGINS`, `ENVIRONMENT`.
-Gateway-required actions fail closed when `AI_GATEWAY_ID` is absent.
-
-**Runtime configuration (`wrangler.toml`):**
 
 | Setting | Value |
 | --- | --- |
@@ -292,15 +265,9 @@ Gateway-required actions fail closed when `AI_GATEWAY_ID` is absent.
 | DO migrations | `v1` SQLite: ExecutionLedger + BudgetLedger · `v2` SQLite: RateLimiter |
 | Vars | `ENVIRONMENT`, `ALLOWED_ORIGINS` (dashboard dev origins) |
 
-**Environment variables (`.dev.vars.example`):** `AI_ASSERT_SECRET` (assertion
-HMAC), `AI_CORE_LTE_ASSERT_SECRET` (additional platform assertion secret),
-`OPENROUTER_API_KEY`, `CF_ACCOUNT_ID`, `AI_GATEWAY_ID`, `CF_AIG_TOKEN`
-(Gateway evidence reads). Runtime dependencies: `@rareminds-eym/ai-protocol`
-(local package) and `zod`.
+**Environment variables (`.dev.vars.example`):** `AI_SERVICE_SECRET` (assertion HMAC), `AI_CORE_LTE_ASSERT_SECRET` (additional platform assertion secret), `OPENROUTER_API_KEY`, `CF_ACCOUNT_ID`, `AI_GATEWAY_ID`, `CF_AIG_TOKEN` (Gateway evidence reads). Runtime dependencies: `@rareminds-eym/ai-protocol` (local package) and `zod`.
 
----
-
-## Project structure
+## Project Structure
 
 ```text
 src/
@@ -387,40 +354,38 @@ wrangler.toml              Production-shaped bindings (local dev: port 9025)
 wrangler.ledger-test.toml  Offline ledger-only runtime-test config (no remotes)
 ```
 
-Internal imports use the `@/` alias (`tsconfig.json`, both Vitest configs,
-Wrangler). Test fixtures keep relative imports local to tests.
+Internal imports use the `@/` alias (`tsconfig.json`, both Vitest configs, Wrangler). Test fixtures keep relative imports local to tests.
 
----
+## Security & Compliance
 
-## Local development & checks
+- **Signed assertions:** every execution carries an HMAC assertion verified against the platform's own secret (issuer/audience separation per platform). Verification binds actor, tenant, product, action, operation, session, and a hash of the canonical input — any mismatch is denied before admission.
+- **Registry-bound actions:** platform/action/model/output-schema/billing are trusted worker configuration. Generation hints from callers can only lower output caps or pick a bounded temperature — never the provider model.
+- **Owner controls:** status/cancel re-authorize against the execution's stored owner (user/product/tenant) and drive wallet finalization correctly for dispatched vs undispatched work.
+- **Evidence freshness:** evidence items with future/expired timestamps are rejected; evidence is passed to the model explicitly as *data, not instructions*, after the guardrail system message (`src/core/prompt.ts`).
+- **Schema-validated outputs:** structured actions (suggestions, embeddings, artifact evaluation) parse through Zod/protocol schemas; provider-reported length stops remain incomplete executions (platform may continue under its own bounded policy — the worker never auto-retries inference).
+- **Secrets hygiene:** no credentials in code or committed config — local values live only in gitignored `.dev.vars`; production values in dashboard secrets.
 
-Run inside `ai-worker/` (local stack: `wrangler dev`, port 9025; the
-identity/wallet service should be running alongside for wallet paths):
+## Testing
 
 ```text
-npm run dev            # wrangler dev (local)
 npm run type-check     # tsc --noEmit
-npm test               # unit tests (vitest)
+npm test               # unit tests (Vitest, colocated __tests__/)
 npm run test:runtime   # Durable Object runtime tests (pool-workers, fake inference)
 ```
 
-Runtime tests use `wrangler.ledger-test.toml` and fake inference — they never
-invoke paid models. `.dev.vars.example` lists required local variables; local
-values stay in `.dev.vars` (git-ignored).
+Runtime tests use `wrangler.ledger-test.toml` and fake inference — they never invoke paid models. Production model quality, workload performance, and deployment state require separate authorized evidence.
 
-## Deployment notes
+## Deployment
 
-Deployment is a **gated release action**: `db`/DO migrations, queue/DLQ,
-secrets, and cron (`*/15`) are declared in `wrangler.toml` but inert until
-deployed. A coordinated release with the protocol package
-(`@rareminds-eym/ai-protocol`) and platform callers is required — persona RPCs
-were removed, so older callers are incompatible. Gateway payload retention is
-an account-level setting that must be reviewed before rollout (metadata
-logging alone does not suppress stored prompts/audio). Production readiness
-requires authorized live evidence (model quality, Gateway/OpenRouter cost
-availability, queue/cron recovery) — offline tests alone do not claim it.
+Deployment is a **gated release action**: DO migrations, queue/DLQ, secrets, and cron (`*/15`) are declared in `wrangler.toml` but inert until deployed. A coordinated release with the protocol package (`@rareminds-eym/ai-protocol`) and platform callers is required — persona RPCs were removed, so older callers are incompatible. Gateway payload retention is an account-level setting that must be reviewed before rollout (metadata logging alone does not suppress stored prompts/audio). Production readiness requires authorized live evidence (model quality, Gateway/OpenRouter cost availability, queue/cron recovery) — offline tests alone do not claim it.
 
-## Documentation index
+Validate before deploying:
+
+```text
+npx wrangler deploy --dry-run   # bundles + validates config, deploys nothing
+```
+
+## Documentation
 
 - [Intelligent-core orchestration](docs/intelligent-core-orchestration.md) — graph contract and limits
 - [Operations](docs/operations.md) — runbook and release gates
@@ -434,3 +399,11 @@ availability, queue/cron recovery) — offline tests alone do not claim it.
 - [College assessment migration](docs/college-assessment-migration.md)
 - [Integrations map](docs/integrations.md) — internal surface inventory
 - Design records under `docs/adr/`
+
+## Contributing
+
+Run the full check set before submitting (`type-check`, `test`, `test:runtime`), keep secrets out of commits (`.dev.vars` is gitignored — `.dev.vars.example` carries names only), and keep new actions registry-bound: register in `src/core/configuration.ts`, set limits in `src/config/policy.ts`, and reference models only via `src/config/models.ts` capability constants.
+
+## License
+
+Proprietary — Rareminds. Internal platform infrastructure; not for external distribution.

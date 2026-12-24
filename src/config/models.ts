@@ -1,6 +1,7 @@
 /** Shared provider model IDs. Callers select models by capability name. */
 const HOSTED_TEXT_MODEL = '@cf/zai-org/glm-4.7-flash';
 export const MODELS = {
+  artifact_evaluation: 'google/gemini-2.5-flash',
   reasoning_primary: HOSTED_TEXT_MODEL,
   reasoning_secondary: '@cf/google/gemma-4-26b-a4b-it',
   instruction_primary: HOSTED_TEXT_MODEL,

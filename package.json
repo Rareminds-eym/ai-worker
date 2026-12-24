@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "deploy:dev": "wrangler deploy -c wrangler.dev.toml",
+    "deploy:qa": "wrangler deploy -c wrangler.qa.toml",
     "type-check": "tsc --noEmit",
     "test": "vitest run",
     "test:run": "vitest run",

@@ -32,7 +32,7 @@ The portable generation ceiling increases to 32,000 to preserve the existing com
 
 ## Activation and rollback
 
-Deploy the rebuilt local `ai-protocol` dependency and AI Worker registrations before the SkillPassport caller changes, using controlled CI. Existing `AI_SERVICE`, `AI_ASSERT_SECRET`, hosted AI and Gateway configuration are required; no new credentials or flags. A missing binding fails rather than silently routing to the legacy provider.
+Deploy the rebuilt local `ai-protocol` dependency and AI Worker registrations before the SkillPassport caller changes, using controlled CI. Existing `AI_SERVICE`, `AI_SERVICE_SECRET`, hosted AI and Gateway configuration are required; no new credentials or flags. A missing binding fails rather than silently routing to the legacy provider.
 
 Rollback the college caller changes and corresponding registration/contract changes as a reviewed release. Preserve recorded execution/usage evidence; do not clear ledgers. Keep shared legacy provider utilities while school and other consumers still use them.
 
