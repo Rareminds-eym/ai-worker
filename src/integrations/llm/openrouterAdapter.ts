@@ -8,7 +8,7 @@ const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 /** Direct OpenRouter transport. Never redispatch an uncertain provider call. */
 export function openRouterTransport(config: OpenRouterConfig, tracking?: CreditAttemptTracking): ModelTransport {
-  function transport(timeoutMs: number) {
+  function transport(timeoutMs: number, responseFormat?: ModelPolicy['responseFormat']) {
     openRouterEndpoint(config, 'chat/completions');
     const ids = new Map<string, string>();
     let activeInvocation: string | undefined;
@@ -50,6 +50,7 @@ export function openRouterTransport(config: OpenRouterConfig, tracking?: CreditA
                 usage: { include: true },
                 ...(inputs.stream ? { stream_options: { include_usage: true } } : {}),
                 provider: { allow_fallbacks: false },
+                ...(responseFormat ? { response_format: { type: responseFormat } } : {}),
               }),
             });
           const headerId = response.headers.get('X-Generation-Id');
@@ -113,7 +114,7 @@ export function openRouterTransport(config: OpenRouterConfig, tracking?: CreditA
     return cloudflareTransport({ ai: binding, credit: wrapped });
   }
   return {
-    complete: (model: string, messages: ChatMessage[], policy: ModelPolicy) => transport(policy.timeoutMs).complete(model, messages, { ...policy, transportAttempts: 1 }),
-    stream: (model: string, messages: ChatMessage[], policy: ModelPolicy) => transport(policy.timeoutMs).stream(model, messages, { ...policy, transportAttempts: 1 }),
+    complete: (model: string, messages: ChatMessage[], policy: ModelPolicy) => transport(policy.timeoutMs, policy.responseFormat).complete(model, messages, { ...policy, transportAttempts: 1 }),
+    stream: (model: string, messages: ChatMessage[], policy: ModelPolicy) => transport(policy.timeoutMs, policy.responseFormat).stream(model, messages, { ...policy, transportAttempts: 1 }),
   };
 }

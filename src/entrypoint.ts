@@ -59,7 +59,7 @@ function statusDeps(env: Env) {
       }
       if (execution?.action === 'orchestration.assist') return; // Legacy platform-funded roots still drain through controls.
       if (execution?.action.startsWith('intelligentCore.')) {
-        const registry = corePlatforms(env.AI_ASSERT_SECRET ?? "", env.AI_CORE_LTE_ASSERT_SECRET);
+        const registry = corePlatforms(env.AI_SERVICE_SECRET ?? "");
         const action = registry.find(item => item.id === execution.product)?.actions.find(item => `intelligentCore.${item.action}` === execution.action);
         if (action?.billingProfile === 'platform_funded') return;
       }
@@ -76,7 +76,7 @@ async function controlContext(
   action: "execution.status" | "execution.cancel",
   request: unknown,
 ): Promise<{ executionId: string; requestId: string; owner: { userId: string; product: string; tenantId?: string } }> {
-  return authorizeCoreControl(corePlatforms(env.AI_ASSERT_SECRET ?? "", env.AI_CORE_LTE_ASSERT_SECRET), action, request, Date.now());
+  return authorizeCoreControl(corePlatforms(env.AI_SERVICE_SECRET ?? ""), action, request, Date.now());
 }
 
 /** Shared governed dispatch used by the RPC entrypoint. */
@@ -85,7 +85,7 @@ export function dispatchIntelligentCore(env: Env, request: unknown): Promise<Res
     const deps = depsFromEnv(env);
     const result = await executeCore({
       ...deps,
-      platforms: corePlatforms(env.AI_ASSERT_SECRET ?? "", env.AI_CORE_LTE_ASSERT_SECRET),
+      platforms: corePlatforms(env.AI_SERVICE_SECRET ?? ""),
       billing: coreBillingRouter(deps),
     }, request);
     return result instanceof Response ? result : Response.json({ success: true, data: result });

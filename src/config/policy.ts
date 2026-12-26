@@ -5,6 +5,7 @@ import { MODELS } from '@/config/models.js';
 export interface ActionPolicy {
   models: string[]; maxOutputTokens: number; temperature: number; timeoutMs: number;
   budgetCapTokens: number; rateLimitPerMin: number;
+  responseFormat?: 'json_object';
 }
 function policy(tokens: number, budget: number, temperature: number, rate = 30, timeout = 60000): ActionPolicy {
   return { models: [MODELS.reasoning_primary, MODELS.reasoning_secondary], maxOutputTokens: tokens, budgetCapTokens: budget, temperature, rateLimitPerMin: rate, timeoutMs: timeout };
@@ -42,9 +43,10 @@ export const POLICY = {
   'video.quotes': policy(2000, 3000, 0.3, 30, 300000),
   'video.quiz': policy(3000, 3500, 0.3, 30, 300000),
   'video.flashcards': policy(3000, 3500, 0.3, 30, 300000),
-  'artifact.evaluate': policy(4096, 64000, 0.2, 10),
+  'artifact.evaluate': { ...policy(4096, 64000, 0.2, 10, 30000), models: [MODELS.artifact_evaluation], responseFormat: 'json_object' },
   'core.orchestration': policy(1000, 48000, 0.3),
 } satisfies Record<string, ActionPolicy>;
 export function modelPolicy(value: ActionPolicy): ModelPolicy {
-  return { models: value.models, maxTokens: value.maxOutputTokens, temperature: value.temperature, timeoutMs: value.timeoutMs };
+  return { models: value.models, maxTokens: value.maxOutputTokens, temperature: value.temperature, timeoutMs: value.timeoutMs,
+    ...(value.responseFormat ? { responseFormat: value.responseFormat } : {}) };
 }

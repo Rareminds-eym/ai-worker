@@ -8,7 +8,7 @@ import { EmbeddingOutputSchema } from '@/core/embedding.js';
 const SKILLPASSPORT_PRODUCT_ID = '912d5049-e195-46e9-a319-49e3502bf7e7';
 
 /** Explicit initial registration; new platforms supply their own policies/adapters. */
-export function corePlatforms(secret: string, lteSecret = ""): CorePlatform[] {
+export function corePlatforms(secret: string): CorePlatform[] {
   const policy = POLICY["career.chat"]!;
   const actions: CorePlatform['actions'][number][] = [];
   {
@@ -81,8 +81,8 @@ export function corePlatforms(secret: string, lteSecret = ""): CorePlatform[] {
   }
   const evaluation = POLICY['artifact.evaluate'];
   const platforms: CorePlatform[] = [{ id: "skillpassport", issuer: "skillpassport", assertionSecret: secret, actions }];
-  platforms.push({ id: 'lte', issuer: 'lte', assertionSecret: lteSecret, actions: [{
-    action: 'artifact.evaluate', version: '1', mode: 'response', featureKey: 'artifact.evaluate',
+  platforms.push({ id: 'lte', issuer: 'lte', assertionSecret: secret, actions: [{
+    action: 'artifact.evaluate', version: '2', mode: 'response', featureKey: 'artifact.evaluate',
     promptId: 'lte.artifact.evaluation', promptVersion: '1', billingProfile: 'platform_funded',
     tokenBudget: evaluation.budgetCapTokens, rateLimitPerMinute: evaluation.rateLimitPerMin, maxInputChars: 174000,
     model: modelPolicy(evaluation),

@@ -1,0 +1,70 @@
+# Deployed worker name. Must match the `service` value of the AI_SERVICE
+# binding in both consuming apps' wrangler.toml files.
+name = "ai-api-qa"
+main = "src/index.ts"
+compatibility_date = "2026-06-08"
+compatibility_flags = ["nodejs_compat"]
+
+[dev]
+port = 9025
+inspector_port = 9231
+
+[observability]
+enabled = true
+
+# Reconciliation sweep. Inert until deployed; deployment is a gated release action.
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+ENVIRONMENT = "qa"
+ALLOWED_ORIGINS = "https://app.skillpassport.rareminds.in,https://lte.rareminds.in"
+
+# Workers AI binding; model capabilities are configured in src/config/models.ts.
+# Gateway routing comes from the AI_GATEWAY_ID secret/var (see .dev.vars.example).
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "EXECUTION_LEDGER"
+class_name = "ExecutionLedger"
+
+[[durable_objects.bindings]]
+name = "BUDGET_LEDGER"
+class_name = "BudgetLedger"
+
+[[durable_objects.bindings]]
+name = "RATE_LIMITER"
+class_name = "RateLimiter"
+
+# SSO credit wallet (sso-api) for the Career AI 30-credit gate.
+# Local dev: run the sso-worker alongside (`wrangler dev`, port 8787).
+[[services]]
+binding = "SSO_SERVICE"
+service = "sso-api-qa"
+entrypoint = "SsoWorker"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ExecutionLedger", "BudgetLedger"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RateLimiter"]
+
+[[queues.producers]]
+binding = "USAGE_QUEUE"
+queue = "ai-usage-queue-qa"
+
+[[queues.consumers]]
+queue = "ai-usage-queue-qa"
+max_batch_size = 10
+max_retries = 5
+dead_letter_queue = "ai-usage-dlq-qa"
+
+# Secrets (never committed; local values go in .dev.vars, never real credentials):
+#   AI_SERVICE_SECRET   - HMAC for Pages→Worker assertions (per-platform variants included)
+#   OPENROUTER_API_KEY  - direct OpenRouter calls (audio / embeddings)
+#   CF_ACCOUNT_ID       - Cloudflare account for AI Gateway evidence reads
+#   AI_GATEWAY_ID       - AI Gateway id for Workers AI observability
+#   CF_AIG_TOKEN        - Gateway log access token (evidence resolution)
+#   EMBEDDING_API_KEY   - compat HTTP embedding auth only (RPC does not use it)

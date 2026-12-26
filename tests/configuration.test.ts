@@ -6,6 +6,17 @@ import { resolveCoreAction } from '@/core/registry.js';
 import { CoreRequestSchema } from '@rareminds-eym/ai-protocol';
 
 describe('neutral action registration', () => {
+  it('uses the shared service secret while retaining distinct platform issuers and actions', () => {
+    const secret = 'test-only-shared-service-secret-at-least-32-characters';
+    const platforms = corePlatforms(secret);
+    expect(platforms.map(platform => platform.id)).toEqual(['skillpassport', 'lte']);
+    for (const platform of platforms) {
+      expect(platform.assertionSecret).toBe(secret);
+      expect(platform.issuer).toBe(platform.id);
+    }
+    expect(platforms.find(platform => platform.id === 'lte')!.actions.map(action => action.action)).toEqual(['artifact.evaluate']);
+    expect(platforms.find(platform => platform.id === 'skillpassport')!.actions.some(action => action.action === 'artifact.evaluate')).toBe(false);
+  });
   it('isolates college assessment actions from the user wallet and pins their shared hosted model', () => {
     const actions = corePlatforms('test-only-server-secret-at-least-32-characters')[0]!.actions.filter(a => a.action.startsWith('assessment.college.'));
     expect(actions.map(a => a.action)).toEqual(['assessment.college.questions', 'assessment.college.analysis', 'assessment.college.tracks']);
@@ -34,7 +45,7 @@ describe('neutral action registration', () => {
     for (const action of actions) expect(action.model.models.every(model => model.startsWith('@cf/'))).toBe(true);
   });
   it('registers all migrated actions with bounded policies and no persona selectors', () => {
-    const actions = corePlatforms('test-only-server-secret-at-least-32-characters', 'another-test-only-server-secret-32-characters').flatMap(p => p.actions);
+    const actions = corePlatforms('test-only-server-secret-at-least-32-characters').flatMap(p => p.actions);
     expect(actions.map(a => a.action)).toContain('artifact.evaluate');
     expect(actions.find(a => a.action === 'career.chat')?.rateLimitPerMinute).toBe(5);
     for (const action of actions) {
@@ -42,6 +53,7 @@ describe('neutral action registration', () => {
       expect(action.tokenBudget).toBeGreaterThanOrEqual(action.model.maxTokens);
       expect(action.model.timeoutMs).toBeGreaterThan(0);
       expect(action.model.models).toEqual(action.embedding ? [MODELS.embedding_primary] : action.media ? [action.media === 'transcribe' ? MODELS.speech_to_text_primary : MODELS.text_to_speech_primary]
+        : action.action === 'artifact.evaluate' ? [MODELS.artifact_evaluation]
         : (action.action.startsWith('assessment.') || action.action.startsWith('facilitator.') && action.action !== 'facilitator.suggestions') ? [MODELS.instruction_primary]
         : [MODELS.reasoning_primary, MODELS.reasoning_secondary]);
       expect(action.billingProfile).toBe(action.action === 'career.chat' || action.action.startsWith('facilitator.') ? 'shared_wallet' : 'platform_funded');

@@ -8,6 +8,8 @@ export interface ModelPolicy {
   maxTokens: number;
   temperature: number;
   timeoutMs: number;
+  /** Server-selected JSON response mode for compatible external providers. */
+  responseFormat?: 'json_object';
   /** Explicit transport attempts; graph execution uses one so all retries stay visible. */
   transportAttempts?: number;
   /**

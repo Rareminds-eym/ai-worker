@@ -17,8 +17,8 @@ enabled = true
 crons = ["*/15 * * * *"]
 
 [vars]
-ENVIRONMENT = "local"
-ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:8788,http://localhost:8789,http://127.0.0.1:5173,http://127.0.0.1:8788,http://127.0.0.1:8789"
+ENVIRONMENT = "production"
+ALLOWED_ORIGINS = "https://app.skillpassport.rareminds.in,https://lte.rareminds.in"
 
 # Workers AI binding; model capabilities are configured in src/config/models.ts.
 # Gateway routing comes from the AI_GATEWAY_ID secret/var (see .dev.vars.example).
@@ -62,4 +62,9 @@ max_retries = 5
 dead_letter_queue = "ai-usage-dlq"
 
 # Secrets (never committed; local values go in .dev.vars, never real credentials):
-#   AI_ASSERT_SECRET   - HMAC for Pages→Worker assertions
+#   AI_SERVICE_SECRET   - HMAC for Pages→Worker assertions (per-platform variants included)
+#   OPENROUTER_API_KEY  - direct OpenRouter calls (audio / embeddings)
+#   CF_ACCOUNT_ID       - Cloudflare account for AI Gateway evidence reads
+#   AI_GATEWAY_ID       - AI Gateway id for Workers AI observability
+#   CF_AIG_TOKEN        - Gateway log access token (evidence resolution)
+#   EMBEDDING_API_KEY   - compat HTTP embedding auth only (RPC does not use it)
