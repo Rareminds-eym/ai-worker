@@ -15,7 +15,7 @@
     "test:runtime": "vitest run --config vitest.workers.config.ts"
   },
   "dependencies": {
-    "@rareminds-eym/ai-protocol": "file:../skill-echosystem-packages/ai-protocol",
+    "@rareminds-eym/ai-protocol": "0.32.0",
     "zod": "3.24.0"
   },
   "devDependencies": {
