@@ -1,6 +1,7 @@
 # Deployed worker name. Must match the `service` value of the AI_SERVICE
 # binding in both consuming apps' wrangler.toml files.
 name = "ai-api-qa"
+account_id = "d10c2b1a3d702c710a036bc5a6d0902e"
 main = "src/index.ts"
 compatibility_date = "2026-06-08"
 compatibility_flags = ["nodejs_compat"]
