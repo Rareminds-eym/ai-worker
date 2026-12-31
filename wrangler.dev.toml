@@ -18,6 +18,8 @@ crons = ["*/15 * * * *"]
 
 [vars]
 ENVIRONMENT = "development"
+CF_ACCOUNT_ID = "d10c2b1a3d702c710a036bc5a6d0902e"
+AI_GATEWAY_ID = "default"
 ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:8788,http://localhost:8789,http://127.0.0.1:5173,http://127.0.0.1:8788,http://127.0.0.1:8789"
 
 # Workers AI binding; model capabilities are configured in src/config/models.ts.
