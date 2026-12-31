@@ -19,6 +19,8 @@ crons = ["*/15 * * * *"]
 
 [vars]
 ENVIRONMENT = "qa"
+CF_ACCOUNT_ID = "d10c2b1a3d702c710a036bc5a6d0902e"
+AI_GATEWAY_ID = "default"
 ALLOWED_ORIGINS = "https://app.skillpassport.rareminds.in,https://lte.rareminds.in"
 
 # Workers AI binding; model capabilities are configured in src/config/models.ts.
